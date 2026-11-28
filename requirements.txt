@@ -1,0 +1,33 @@
+# Core Framework & Validation
+pydantic>=2.7.0
+pydantic-settings>=2.2.0
+
+# Web API & Server
+fastapi>=0.111.0
+uvicorn[standard]>=0.29.0
+python-multipart>=0.0.9
+requests>=2.31.0
+
+# Agent Orchestration & State Graphs
+langgraph>=0.2.20
+langchain-core>=0.3.0
+
+# LLM & Multimodal AI
+google-genai>=2.31.0
+openai>=1.25.0
+
+# Oracle Cloud Infrastructure SDK (Always Free)
+oci>=2.125.0
+cryptography>=41.0.0
+
+# User Interface & Human-in-the-Loop Audit Dashboard
+streamlit[pdf,auth]>=1.57.0
+python-dotenv>=1.0.0
+psycopg[binary]>=3.2.0
+pypdf>=7.2.0
+pypdfium2>=4.30.0
+defusedxml>=0.7.1
+
+# Testing & Linting
+pytest>=8.1.0
+pytest-mock>=3.14.0

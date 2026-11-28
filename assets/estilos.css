@@ -1,0 +1,115 @@
+/* A paleta e os componentes nativos são configurados em .streamlit/config.toml. */
+
+.st-key-dock-navegacao [data-testid="stPageLink-NavLink"] {
+    min-height: 40px;
+    border-radius: 10px;
+}
+
+.st-key-dock-ativo [data-testid="stPageLink-NavLink"] {
+    box-shadow: inset 3px 0 0 var(--st-primary-color, #36CDEA);
+    background: #153454;
+}
+
+.st-key-dock-navegacao [data-testid="stPageLink-NavLink"]:focus-visible {
+    outline: 2px solid var(--st-primary-color, #36CDEA);
+    outline-offset: -2px;
+}
+
+[data-testid="stSidebarHeader"] img[data-testid="stSidebarLogo"] {
+    width: 180px;
+    height: auto;
+    min-width: 0;
+    max-width: 100%;
+    object-fit: contain;
+    object-position: left center;
+}
+
+[data-testid="stMain"] [data-testid="stDataFrame"] {
+    border-radius: 12px;
+    overflow: hidden;
+}
+
+.st-key-dock-rapido,
+[data-testid="stLayoutWrapper"]:has(> .st-key-dock-rapido) {
+    display: none;
+}
+
+@media screen and (min-width: 960px) {
+    .st-key-configuracoes-mobile,
+    [data-testid="stLayoutWrapper"]:has(> .st-key-configuracoes-mobile) {
+        display: none;
+    }
+
+    [data-testid="stAppViewContainer"]:has(.st-key-dock-rapido) {
+        inset-inline-start: 64px;
+    }
+
+    [data-testid="stLayoutWrapper"]:has(> .st-key-dock-rapido) {
+        display: contents;
+    }
+
+    .st-key-dock-rapido {
+        position: fixed;
+        inset-block: 0;
+        inset-inline-start: 0;
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        width: 64px;
+        padding: 8px 5px;
+        overflow: auto;
+        scrollbar-width: thin;
+        background: #091a2d;
+        border-inline-end: 1px solid var(--st-border-color, #355673);
+    }
+
+    .st-key-dock-rapido > :is(.st-key-atalho-integracoes, :has(> .st-key-atalho-integracoes)) {
+        margin-block-start: auto;
+    }
+
+    .st-key-dock-rapido [data-testid="stPageLink-NavLink"] {
+        position: relative;
+        display: grid;
+        place-items: center;
+        height: 46px;
+        width: min(52px, 100%);
+        margin-inline: auto;
+        padding: 0;
+        box-sizing: border-box;
+        border: 1px solid transparent;
+        border-radius: 10px;
+        background: transparent;
+    }
+
+    .st-key-dock-rapido [data-testid="stPageLink-NavLink"] > :last-child {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+    }
+
+    .st-key-dock-rapido [data-testid="stIconMaterial"] {
+        font-size: 25px;
+        line-height: 1;
+    }
+
+    .st-key-dock-rapido [data-testid="stPageLink-NavLink"]:hover {
+        background: #122a41;
+    }
+
+    .st-key-dock-rapido .st-key-atalho-atual [data-testid="stPageLink-NavLink"] {
+        border-color: #346579;
+        background: #123546;
+        box-shadow: inset 0 -2px 0 var(--st-primary-color, #36CDEA);
+    }
+
+    .st-key-atalho-atual [data-testid="stIconMaterial"] {
+        color: var(--st-primary-color, #36CDEA);
+    }
+
+    .st-key-dock-rapido [data-testid="stPageLink-NavLink"]:focus-visible {
+        outline: 2px solid var(--st-primary-color, #36CDEA);
+        outline-offset: -2px;
+    }
+}

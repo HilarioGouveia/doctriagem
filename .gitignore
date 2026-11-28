@@ -1,0 +1,42 @@
+# Ambientes Python e caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+/build/
+/dist/
+
+# Configuração local e credenciais
+.env
+.env.*
+!.env.example
+!*.env.example
+/.streamlit/secrets.toml
+/.aws/
+/.oci/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Bancos locais e logs
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.log
+
+# Arquivos do sistema e do editor
+.DS_Store
+Thumbs.db
+/.idea/
+/.vscode/

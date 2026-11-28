@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Amostra parcial e fictícia para triagem; sem validade fiscal. -->
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe versao="4.00">
+      <ide><mod>55</mod><nNF>003</nNF></ide>
+      <emit><CNPJ>00000001000136</CNPJ></emit>
+      <det nItem="1">
+        <prod><xProd>Material de teste</xProd><vProd>125.00</vProd><indTot>1</indTot></prod>
+      </det>
+      <det nItem="2">
+        <prod><xProd>Item ilustrativo sem totalização</xProd><vProd>10.00</vProd><indTot>0</indTot></prod>
+      </det>
+      <total>
+        <ICMSTot><vProd>125.00</vProd><vFrete>5.00</vFrete><vNF>130.00</vNF></ICMSTot>
+      </total>
+    </infNFe>
+  </NFe>
+</nfeProc>

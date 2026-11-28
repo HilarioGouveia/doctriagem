@@ -1,0 +1,47 @@
+x-postgres-connection: &postgres-connection
+  PGHOST: ${DOCTRIAGEM_PGHOST:-host.docker.internal}
+  PGPORT: ${DOCTRIAGEM_PGPORT:-5432}
+  PGUSER: ${DOCTRIAGEM_PGUSER:-postgres}
+  PGPASSWORD: ${DOCTRIAGEM_PGPASSWORD:-}
+  PGSSLMODE: ${DOCTRIAGEM_PGSSLMODE:-prefer}
+  PGCONNECT_TIMEOUT: "5"
+
+services:
+  provisionar-banco:
+    image: postgres:17
+    entrypoint: ["psql"]
+    command: ["-X", "--no-password", "--set=ON_ERROR_STOP=1", "--file=/provisionar.sql"]
+    environment:
+      <<: *postgres-connection
+      PGDATABASE: ${DOCTRIAGEM_PGMAINTENANCE_DB:-postgres}
+      DOCTRIAGEM_DB_OWNER: ${DOCTRIAGEM_DB_OWNER:-}
+    volumes:
+      - ./scripts/provisionar_postgres.sql:/provisionar.sql:ro
+
+  migrar-banco:
+    image: postgres:17
+    profiles: [migracoes]
+    entrypoint: ["psql"]
+    command: ["-X", "--no-password", "--set=ON_ERROR_STOP=1", "--file=/migrar.sql"]
+    environment:
+      <<: *postgres-connection
+      PGDATABASE: doctriagem
+    volumes:
+      - ./scripts/migrar_postgres.sql:/migrar.sql:ro
+      - ./infrastructure/postgres/migrations:/migrations:ro
+
+  postgres:
+    image: postgres:17
+    profiles: [postgres-local]
+    environment:
+      POSTGRES_PASSWORD: ${DOCTRIAGEM_PGPASSWORD:-}
+    volumes:
+      - postgres-local:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+volumes:
+  postgres-local:

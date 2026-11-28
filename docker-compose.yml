@@ -1,0 +1,39 @@
+services:
+  doctriagem-worker:
+    build: .
+    image: doctriagem:local
+    profiles: [worker]
+    command: python -m scripts.worker_triagem
+    env_file:
+      - .env
+    restart: on-failure
+
+  doctriagem-api:
+    build: .
+    image: doctriagem:local
+    container_name: doctriagem_api
+    command: uvicorn presentation.api.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    restart: always
+
+  doctriagem-ui:
+    build: .
+    image: doctriagem:local
+    container_name: doctriagem_ui
+    command: streamlit run presentation/web/app.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8501:8501"
+    environment:
+      - APP_ENV=${APP_ENV:-local}
+      - API_URL=http://doctriagem-api:8000/triagem
+      - AUTH_ENABLED=${AUTH_ENABLED:-false}
+      - AUTH_PROVIDER=${AUTH_PROVIDER:-google}
+      - AUTH_ALLOWED_EMAILS=${AUTH_ALLOWED_EMAILS:-}
+      - DOCTRIAGEM_API_TOKEN=${DOCTRIAGEM_API_TOKEN:-}
+      - DOCTRIAGEM_CANAIS_ORIGEM
+    depends_on:
+      - doctriagem-api
+    restart: always

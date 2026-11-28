@@ -1,0 +1,5 @@
+NOTA FISCAL FICTÍCIA PARA TESTE — SEM VALIDADE FISCAL
+Número: 002
+CNPJ de exemplo: 00.000.001/0001-36
+Item: Material de teste — total da linha R$ 125,00
+Total informado: R$ 120,00

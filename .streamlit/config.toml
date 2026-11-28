@@ -1,0 +1,22 @@
+[client]
+toolbarMode = "viewer"
+
+[theme]
+base = "dark"
+primaryColor = "#36CDEA"
+backgroundColor = "#071424"
+secondaryBackgroundColor = "#102C4D"
+textColor = "#F4F8FC"
+font = "sans serif"
+headingFontSizes = ["32px", "24px", "20px", "18px", "16px", "14px"]
+baseRadius = "12px"
+buttonRadius = "8px"
+paddingTop = "0.25rem"
+linkColor = "#85E6F5"
+borderColor = "#355673"
+codeBackgroundColor = "#0D2239"
+showSidebarBorder = true
+
+[theme.sidebar]
+backgroundColor = "#0D2239"
+secondaryBackgroundColor = "#153454"
