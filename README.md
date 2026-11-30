@@ -1,12 +1,14 @@
-# 🏥 Doc-Triagam — Agente Autônomo para Triagem Documental
+# DocTriagem — Triagem documental inteligente
 
-> Sistema inteligente e autônomo para classificação, extração multimodal estruturada e roteamento condicional de documentos com persistência em nuvem .
+> Extração multimodal, classificação, validação e encaminhamento de documentos com armazenamento configurável.
 
 ---
 
 ## 📌 Visão Geral do Projeto
 
-O **Doc-Triagem** processa fluxos documentais em geral (receitas, laudos de exames, guias e atestados), mitigando atrasos operacionais e erros de digitação. A solução combina **Clean Architecture**, **Hexagonal Architecture (Ports & Adapters)** e **Monólito Modular**, garantindo isolamento total das regras de negócio em relação a modelos de linguagem e provedores de nuvem.
+O **DocTriagem** processa documentos pelos perfis **Clínico**, **Geral** e **Nota fiscal**. Cada execução registra a versão do perfil que define os campos extraídos, o limiar de confiança e as regras de validação. O painel permite publicar novas versões em **Configurações**. A arquitetura usa FastAPI, Streamlit, LangGraph e adaptadores de armazenamento e de modelos.
+
+Consulte o [Documento de Design de Software](docs/sdd-doctriagem.md) para os contratos, as decisões de arquitetura e o estado das integrações.
 
 ---
 
@@ -687,23 +689,25 @@ Login nativo OIDC, autorização por e-mail e proteção da API estão preparado
 [docs/autenticacao.md](docs/autenticacao.md). O acesso local permanece sem login
 até configurar o cliente OAuth real, os secrets e ativar `AUTH_ENABLED` nos dois serviços.
 
-O painel abre na Central de triagem, com indicadores calculados dos documentos
-armazenados, busca e encaminhamento para revisao. Nao ha chave de demonstracao ou
-metricas ficticias. A navegacao lateral agrupa Central, Nova triagem, Documentos
-clinicos, Urgencias e Revisao humana em Triagem, e Armazenamento e integracoes em
-Plataforma. O tema usa verde-petroleo na sidebar, que pode ser recolhida pelo controle
-nativo do Streamlit. A triagem aceita PDF, JPG/PNG, TXT, JSON ou uma foto e preserva o
-ultimo resultado na sessao. A auditoria permite conferir o original ao lado dos
-campos editaveis. O historico consulta documentos armazenados, com busca por ID ou
-paciente e exportacao JSON; nao representa um log imutavel de eventos.
+O **Módulo Operacional** reúne a Central de triagem, Nova triagem, Ingestão assíncrona, Alta prioridade, Revisão humana, Documentos e Filas de processamento. No **Módulo Gerencial**, o **Dashboard** reúne indicadores de volume, tempo médio, falhas, encaminhamentos automáticos e estimativa de horas economizadas. A estimativa usa as referências de tempo manual configuradas por perfil.
 
-As paginas compartilham cabecalho, cartoes, indicadores e estados vazios. Nova triagem
-mostra recebimento em largura completa e quatro etapas documentais, sem simular
-progresso do servico. Documentos clinicos permite combinar filtros por tipo, estado,
-prioridade, destino e revisao. Urgencias oferece busca e filtro de revisao; a auditoria
-mantem original e formulario lado a lado. Armazenamento e integracoes apresenta o
-ambiente configurado e a organizacao logica dos objetos, sem afirmar conexao ou
-entrega externa apenas pela configuracao.
+Em **Nova triagem**, os atalhos percorrem uma página única na ordem **Ingestão → Extração → Classificação → Validação → Roteamento → Armazenamento**. A ingestão oferece upload ou câmera. A extração apresenta o original junto dos campos quando disponível, e a classificação mostra o perfil e a versão aplicada. O roteamento mostra o destino e a necessidade de revisão. O armazenamento informa se o original e o relatório foram salvos e disponibiliza os downloads.
+
+#### Busca inteligente
+
+A Dock e a barra lateral dão acesso à busca por termos e por similaridade semântica. Os resultados podem ser filtrados por perfil e período e incluem trechos com acesso ao documento correspondente. A triagem síncrona agenda a indexação em segundo plano após salvar o original e o relatório.
+
+Com o Ollama local em execução, baixe o modelo de embeddings:
+
+```powershell
+ollama pull embeddinggemma
+```
+
+`DOCTRIAGEM_OLLAMA_URL` define o endereço do serviço local. `DOCTRIAGEM_RAG_MODELO` usa `embeddinggemma` por padrão. Se o serviço estiver indisponível, a busca por termos continua disponível. Para adicionar vetores a um documento já indexado por termos, abra **Documentos** e use **Reindexar documento** no card de indexação.
+
+#### Provedores de extração
+
+O fluxo síncrono operacional usa Gemini. O worker pode usar Ollama e, no perfil clínico, escalar casos elegíveis para Gemini quando configurado. O adaptador clínico da OpenAI está no repositório e sua integração aos perfis e à seleção de provedor permanece planejada. Groq é uma opção para avaliação em tarefas de texto.
 
 ### Filas de processamento
 

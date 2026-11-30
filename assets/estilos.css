@@ -5,6 +5,14 @@
     border-radius: 10px;
 }
 
+.st-key-dock-navegacao .titulo-modulo-sidebar {
+    margin: 0;
+    padding: 0.5rem 0.75rem 0.25rem;
+    color: #b4cbe0;
+    font-size: 0.82rem;
+    font-weight: 650;
+}
+
 .st-key-dock-ativo [data-testid="stPageLink-NavLink"] {
     box-shadow: inset 3px 0 0 var(--st-primary-color, #36CDEA);
     background: #153454;
@@ -67,7 +75,7 @@
         margin-block-start: auto;
     }
 
-    .st-key-dock-rapido [data-testid="stPageLink-NavLink"] {
+    .st-key-dock-rapido :is([data-testid="stPageLink-NavLink"], .st-key-busca-dock button) {
         position: relative;
         display: grid;
         place-items: center;
@@ -81,7 +89,8 @@
         background: transparent;
     }
 
-    .st-key-dock-rapido [data-testid="stPageLink-NavLink"] > :last-child {
+    .st-key-dock-rapido [data-testid="stPageLink-NavLink"] > :last-child,
+    .st-key-busca-dock button [data-testid="stMarkdownContainer"] {
         position: absolute;
         width: 1px;
         height: 1px;
@@ -94,7 +103,7 @@
         line-height: 1;
     }
 
-    .st-key-dock-rapido [data-testid="stPageLink-NavLink"]:hover {
+    .st-key-dock-rapido :is([data-testid="stPageLink-NavLink"], .st-key-busca-dock button):hover {
         background: #122a41;
     }
 
@@ -108,8 +117,87 @@
         color: var(--st-primary-color, #36CDEA);
     }
 
-    .st-key-dock-rapido [data-testid="stPageLink-NavLink"]:focus-visible {
+    .st-key-dock-rapido :is([data-testid="stPageLink-NavLink"], .st-key-busca-dock button):focus-visible {
         outline: 2px solid var(--st-primary-color, #36CDEA);
         outline-offset: -2px;
     }
+}
+
+
+/* Atalhos de navegação na página de triagem. */
+.triagem-atalhos {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+    gap: 0.75rem;
+}
+
+[id^="triagem-"] {
+    scroll-margin-top: 4rem;
+}
+
+.triagem-atalho--pendente {
+    --triagem-etapa-fundo: #17283b;
+    --triagem-etapa-borda: #61768d;
+    --triagem-etapa-texto: #d4e1ef;
+}
+
+.triagem-atalho--ativo {
+    --triagem-etapa-fundo: #153951;
+    --triagem-etapa-borda: #56c6ec;
+    --triagem-etapa-texto: #d6f5ff;
+}
+
+.triagem-atalho--sucesso {
+    --triagem-etapa-fundo: #123b35;
+    --triagem-etapa-borda: #55c49c;
+    --triagem-etapa-texto: #c6f8e6;
+}
+
+.triagem-atalho--atencao {
+    --triagem-etapa-fundo: #3b2b13;
+    --triagem-etapa-borda: #efb95c;
+    --triagem-etapa-texto: #ffe4a8;
+}
+
+.triagem-atalho--erro {
+    --triagem-etapa-fundo: #46212c;
+    --triagem-etapa-borda: #ee8190;
+    --triagem-etapa-texto: #ffdce1;
+}
+
+.triagem-atalhos .triagem-atalho > a {
+    display: grid;
+    place-items: center;
+    min-height: 44px;
+    padding: 0.5rem 0.35rem;
+    border: 1px solid var(--triagem-etapa-borda);
+    border-radius: 8px;
+    background: var(--triagem-etapa-fundo);
+    color: var(--triagem-etapa-texto);
+    font-weight: 600;
+    text-align: center;
+    text-decoration: none;
+}
+
+.triagem-atalhos .triagem-atalho > a:hover {
+    background: color-mix(in srgb, var(--triagem-etapa-fundo), var(--triagem-etapa-borda) 14%);
+    color: var(--triagem-etapa-texto);
+    text-decoration: none;
+}
+
+.triagem-atalhos .triagem-atalho > a:focus-visible {
+    outline: 2px solid #f4f8fc;
+    outline-offset: 2px;
+}
+
+.triagem-atalho > small {
+    display: block;
+    margin-top: 0.35rem;
+    color: var(--triagem-etapa-texto);
+    line-height: 1.3;
+}
+
+
+.st-key-triagem-painel-captura [data-testid="stFileUploaderDropzone"] {
+    min-height: 150px;
 }

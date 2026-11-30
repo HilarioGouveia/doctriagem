@@ -2,29 +2,9 @@
 import streamlit as st
 
 from presentation.web.components.clinical_card import renderizar_resumo_clinico
+from presentation.web.components.fiscal_card import exibir_fiscal
+from presentation.web.components.resultado import exibir_campos_operacionais
 from presentation.web.components.layout import nome_destino
-
-
-def moeda(centavos):
-    if centavos is None:
-        return "Não informado"
-    reais, fracao = divmod(centavos, 100)
-    return f"R$ {reais:,}".replace(",", ".") + f",{fracao:02d}"
-
-
-def exibir_fiscal(campos):
-    st.write("**Número da nota:**", campos.get("numero_nota") or "Não informado")
-    st.write("**CNPJ do emitente:**", campos.get("cnpj_emitente") or "Não informado")
-    st.write("**Total da nota:**", moeda(campos.get("valor_total_centavos")))
-    if "valor_total_produtos_centavos" in campos:
-        st.write("**Total de produtos no XML:**", moeda(campos["valor_total_produtos_centavos"]))
-    if (score := campos.get("score_confianca")) is not None:
-        st.caption(f"Confiança da extração: {score:.1%}")
-    if itens := campos.get("itens"):
-        st.dataframe([
-            {"Descrição": item.get("descricao"), "Total": moeda(item.get("valor_total_centavos"))}
-            for item in itens
-        ], hide_index=True)
 
 
 def exibir_resultado_assincrono(resultado):
@@ -49,6 +29,9 @@ def exibir_resultado_assincrono(resultado):
             "nivel_prioridade": campos.get("nivel_prioridade") or "Não informada",
             "score_confianca_classificacao": campos.get("score_confianca"),
         })
+
+    elif campos and perfil == "geral":
+        exibir_campos_operacionais(campos)
 
     if revisao := resultado.get("revisao_humana"):
         st.subheader("Decisão da revisão humana")

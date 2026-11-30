@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import requests
 import streamlit as st
 
+from infrastructure.adapters.presentation_llm_adapter import comunicado_demo_prazo
 from presentation.web import api_client
 from presentation.web.components.canais_origem import nome_canal_origem, selecionar_canal_origem
 from presentation.web.components.documentos import ESTADOS_INGESTAO as ESTADOS
@@ -17,8 +18,11 @@ from presentation.web.components.resultado_assincrono import exibir_resultado_as
 FORMATOS = ["pdf", "jpg", "jpeg", "png", "txt", "json"]
 AMOSTRAS = {
     "clinico": {"rotina.txt": "Rotina", "urgencia.txt": "Urgência", "revisao.txt": "Revisão humana"},
+    "geral": {"comunicado.txt": "Comunicado interno", "comunicado_prazo.txt": "Comunicado com prazo",
+              "comunicado_interrupcao.txt": "Comunicado de interrupção"},
     "fiscal": {"nota_fiscal.txt": "Total consistente", "nota_fiscal_divergente.txt": "Total divergente",
-               "nfe_ficticia.xml": "NF-e em XML"},
+               "nfe_ficticia.xml": "NF-e em XML", "nfe_ficticia_chave.xml": "NF-e com chave em XML",
+               "nota_fiscal_chave.txt": "A mesma NF-e em TXT"},
 }
 
 
@@ -121,8 +125,10 @@ def exibir_amostras(perfil):
     with st.expander("Amostras fictícias do perfil"):
         with st.container(horizontal=True):
             for arquivo, rotulo in amostras.items():
+                conteudo = (comunicado_demo_prazo().encode("utf-8") if arquivo == "comunicado_prazo.txt"
+                            else (pasta / arquivo).read_bytes())
                 st.download_button(
-                    rotulo, (pasta / arquivo).read_bytes(), file_name=arquivo,
+                    rotulo, conteudo, file_name=arquivo,
                     mime="application/xml" if arquivo.endswith(".xml") else "text/plain",
                     on_click="ignore", icon=":material/download:",
                 )

@@ -1,14 +1,11 @@
 """Revisão das execuções assíncronas persistidas no PostgreSQL."""
-from decimal import Decimal, ROUND_HALF_UP
-
 import requests
 import streamlit as st
 
 from presentation.web import api_client
 from presentation.web.components.layout import estado_vazio
 from presentation.web.components.original_assincrono import exibir_original_assincrono
-from presentation.web.views.auditoria import DESTINOS
-from application.workflows.fiscal import DESTINO_FISCAL, cnpj_valido
+from presentation.web.components.revisao import campos_obrigatorios_preenchidos, editar_campos_perfil, metadados_revisao, valores_originais
 
 
 def escolher_pendencia():
@@ -45,37 +42,20 @@ def escolher_pendencia():
     return escolhido
 
 
-def campos_revisao(campos, fiscal):
-    if fiscal:
-        centavos = campos.get("valor_total_centavos")
-        numero = st.text_input("Número da nota", value=campos.get("numero_nota") or "")
-        cnpj = st.text_input("CNPJ do emitente", value=campos.get("cnpj_emitente") or "")
-        valor = st.number_input("Total da nota (R$)", min_value=0.0, step=0.01, format="%.2f",
-                                value=centavos / 100 if centavos is not None else None)
-        return {
-            "numero_nota": numero,
-            "cnpj_emitente": cnpj,
-            "valor_total_centavos": int((Decimal(str(valor)) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-            if valor is not None else None,
-        }
-    return {
-        "paciente_nome": st.text_input("Nome do paciente", value=(campos.get("paciente") or {}).get("nome") or ""),
-        "crm": st.text_input("CRM / UF", value=(campos.get("medico_solicitante") or {}).get("crm") or ""),
-        "diagnostico": st.text_input("Diagnóstico principal", value=campos.get("diagnostico_principal") or ""),
-        "cid": st.text_input("CID-10", value=campos.get("cid_sugerido") or ""),
-    }
-
-
-def registrar_decisao(execucao_id, resultado, original_disponivel, perfil="clinico"):
+def registrar_decisao(execucao_id, resultado, original_disponivel, perfil="clinico", versao="1"):
     st.subheader("Validação profissional", icon=":material/edit_note:")
     if resultado.get("justificativa"):
         st.info(resultado["justificativa"])
     campos = resultado.get("campos_extraidos") or {}
     destino_sugerido = resultado.get("rota_destino")
-    fiscal = perfil == "fiscal"
-    destinos = {DESTINO_FISCAL: "Conferência fiscal"} if fiscal else DESTINOS
+    try:
+        metadados = metadados_revisao(perfil, versao)
+    except (requests.RequestException, ValueError):
+        st.error("Versão do perfil indisponível para revisão.")
+        return
+    destinos = metadados["destinos"]
     opcoes = list(destinos)
-    if fiscal and campos.get("itens"):
+    if perfil == "fiscal" and campos.get("itens"):
         with st.expander("Itens extraídos"):
             st.dataframe([
                 {"Descrição": item["descricao"], "Total": item["valor_total_centavos"] / 100
@@ -83,12 +63,13 @@ def registrar_decisao(execucao_id, resultado, original_disponivel, perfil="clini
                 for item in campos["itens"]
             ], column_config={"Total": st.column_config.NumberColumn(format="R$ %.2f")}, hide_index=True)
     with st.form(f"revisao_assincrona_{execucao_id}"):
-        revisao = campos_revisao(campos, fiscal)
+        revisao = editar_campos_perfil(metadados, valores_originais(metadados, campos))
         destino = st.selectbox(
             "Destino após aprovação", opcoes, format_func=destinos.get,
             index=opcoes.index(destino_sugerido) if destino_sugerido in destinos else 0 if len(opcoes) == 1 else None,
         )
         parecer = st.text_area("Parecer do auditor")
+        tempo_revisao = st.number_input("Tempo gasto em revisão (minutos, opcional)", min_value=0, value=None, step=1)
         confirmado = st.checkbox("Conferi as informações e confirmo a decisão.")
         aprovar = st.form_submit_button("Registrar aprovação", type="primary", disabled=not original_disponivel)
         rejeitar = st.form_submit_button("Registrar rejeição")
@@ -99,20 +80,20 @@ def registrar_decisao(execucao_id, resultado, original_disponivel, perfil="clini
         st.error("Escreva o parecer e marque a confirmação para registrar a decisão.")
         return
     payload = {"decisao": "aprovar" if aprovar else "rejeitar", "parecer": parecer}
+    if tempo_revisao is not None:
+        payload["tempo_revisao_minutos"] = tempo_revisao
     if aprovar:
-        if fiscal and not (revisao["numero_nota"].strip() and cnpj_valido(revisao["cnpj_emitente"])
-                           and revisao["valor_total_centavos"] is not None and destino):
-            st.error("Informe número, CNPJ válido, total e destino fiscal.")
+        if not destino or not campos_obrigatorios_preenchidos(metadados, revisao):
+            st.error("Preencha os campos obrigatórios e selecione o destino.")
             return
-        if not fiscal and not (revisao["paciente_nome"].strip() and revisao["crm"].strip() and destino):
-            st.error("Para aprovar, informe paciente, CRM e destino.")
-            return
-        payload.update(revisao, destino=destino)
+        payload.update(campos_revisados=revisao, destino=destino)
     try:
         api_client.enviar_ingestao(f"execucoes/{execucao_id}/revisao", json=payload)
     except requests.HTTPError as exc:
         codigo = exc.response.status_code if exc.response is not None else None
-        if codigo == 409:
+        if codigo == 422:
+            st.error("Confira os identificadores e valores informados.")
+        elif codigo == 409:
             st.warning("Essa execução já saiu da fila. Atualize a página para consultar as pendências.")
         else:
             st.error("Não foi possível confirmar o registro da decisão.")
@@ -151,4 +132,7 @@ def renderizar_revisoes_assincronas():
         st.subheader("Documento original", icon=":material/description:")
         original_disponivel = exibir_original_assincrono(execucao_id, execucao.get("nome_arquivo"))
     with validacao:
-        registrar_decisao(execucao_id, execucao.get("resultado") or {}, original_disponivel, execucao.get("perfil", "clinico"))
+        registrar_decisao(
+            execucao_id, execucao.get("resultado") or {}, original_disponivel,
+            execucao.get("perfil", "clinico"), execucao.get("versao_perfil", "1"),
+        )

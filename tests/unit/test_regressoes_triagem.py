@@ -48,7 +48,11 @@ def test_urgencia_preserva_alerta_e_pendencias(contexto, pendencia):
     assert [n["canal"] for n in adicionais] == (["Email_Auditoria"] if pendencia else [])
     # O alerta ao plantão sai primeiro; o e-mail de auditoria não o substitui.
     chamadas = [c.kwargs for c in notifier.enviar_alerta_urgencia.call_args_list]
-    assert chamadas == [decisao["notificacao_gerada"], *adicionais]
+    contexto = {
+        "documento_id": "CRITICO", "perfil_dominio": "clinico",
+        "prioridade_documento": "Urgente", "resumo": "Documento com prioridade alta.",
+    }
+    assert chamadas == [dict(alerta, contexto=contexto) for alerta in [decisao["notificacao_gerada"], *adicionais]]
     path = doc["armazenamento_oci"]["caminho_objeto"]
     assert path.startswith("auditoria_humana/" if pendencia else "processados/urgentes/")
     assert caso.storage.obter_json("teste", path)["decisao_roteamento"] == decisao

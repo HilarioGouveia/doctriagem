@@ -9,6 +9,7 @@ load_dotenv(override=False)
 
 from presentation.web.api_client import consultar
 from presentation.web.auth import exigir_login
+from presentation.web.components.busca_inteligente import abrir_busca_inteligente
 from presentation.web.components.diagnostico import carregar_diagnostico
 
 assets = Path(__file__).parent / "assets"
@@ -27,33 +28,45 @@ for chave, valor in {"resultado_triagem": None, "original_triagem": None, "rodad
 
 st.logo(str(assets / "doctriagem-logo.png"), icon_image=favicon, size="large")
 
-paginas_triagem = [
+paginas_operacionais = [
     st.Page("app_pages/central.py", title="Central de triagem", icon=":material/dashboard:", default=True),
-    st.Page("app_pages/documentos.py", title="Documentos", icon=":material/description:"),
     st.Page("app_pages/nova_triagem.py", title="Nova triagem", icon=":material/upload_file:"),
     st.Page("app_pages/ingestao.py", title="Ingestão assíncrona", icon=":material/playlist_add:"),
-    st.Page("app_pages/filas.py", title="Filas de processamento", icon=":material/view_kanban:"),
-    st.Page("app_pages/urgencias.py", title="Urgências", icon=":material/emergency:"),
+    st.Page("app_pages/urgencias.py", title="Alta prioridade", icon=":material/emergency:"),
     st.Page("app_pages/auditoria.py", title="Revisão humana", icon=":material/fact_check:"),
+    st.Page("app_pages/documentos.py", title="Documento", icon=":material/description:"),
+    st.Page("app_pages/filas.py", title="Filas de processamento", icon=":material/view_kanban:"),
 ]
+dashboard = st.Page("app_pages/dashboard.py", title="Dashboard", icon=":material/monitoring:")
 configuracoes = st.Page("app_pages/integracoes.py", title="Configurações", icon=":material/settings:")
-pagina = st.navigation([*paginas_triagem, configuracoes], position="hidden")
+pagina = st.navigation([*paginas_operacionais, dashboard, configuracoes], position="hidden")
 
 with st.sidebar:
-    with st.container(key="dock-navegacao", gap="xxsmall"):
-        for destino in paginas_triagem:
-            with st.container(key="dock-ativo" if pagina is destino else None):
-                st.page_link(destino)
+    with st.container(key="dock-navegacao", gap="small"):
+        busca_sidebar = st.button("Busca inteligente", icon=":material/search:", key="busca-sidebar", width="stretch")
+        for titulo, destinos in (
+            ("Módulo Operacional", paginas_operacionais),
+            ("Módulo Gerencial", [dashboard]),
+        ):
+            with st.container(gap="xxsmall"):
+                st.html(f'<h2 class="titulo-modulo-sidebar">{titulo}</h2>')
+                for destino in destinos:
+                    with st.container(key="dock-ativo" if pagina is destino else None):
+                        st.page_link(destino)
 
 with st.container(key="configuracoes-mobile"):
     st.page_link(configuracoes)
 
 with st.container(key="dock-rapido", gap="xxsmall"):
-    for destino in [*paginas_triagem, configuracoes]:
+    busca_dock = st.button("Busca inteligente", icon=":material/search:", key="busca-dock", help="Busca inteligente")
+    for destino in [*paginas_operacionais, dashboard, configuracoes]:
         with st.container(key=f"atalho-{destino.url_path or 'central'}"):
             destaque = "atalho-atual" if pagina is destino else None
             with st.container(key=destaque):
                 st.page_link(destino, help=destino.title, width="stretch")
+
+if busca_sidebar or busca_dock:
+    abrir_busca_inteligente()
 
 try:
     integracoes = consultar("integracoes")

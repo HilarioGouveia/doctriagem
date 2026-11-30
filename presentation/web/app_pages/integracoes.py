@@ -5,16 +5,20 @@ import os
 import requests
 from presentation.web.api_client import consultar
 from presentation.web.components.layout import cabecalho
+from presentation.web.components.configurar_perfis import configurar_perfis
 from presentation.web.components.diagnostico import carregar_diagnostico, exibir_diagnostico
 
 integracoes = st.session_state.get("integracoes")
-cabecalho("Configurações", "Consulte o ambiente de armazenamento, o modelo de IA e o canal de alertas.", "Plataforma")
+cabecalho("Configurações", "Ajuste os perfis de triagem e consulte o ambiente e as integrações.", "Plataforma")
 if st.button("Atualizar dados", icon=":material/refresh:"):
     carregar_diagnostico()
     st.rerun()
-aba_diagnostico, aba_ambiente, aba_armazenamento, aba_integracoes = st.tabs(
-    ["Diagnóstico", "Ambiente", "Armazenamento", "Integrações"]
+aba_diagnostico, aba_ambiente, aba_armazenamento, aba_integracoes, aba_perfis = st.tabs(
+    ["Diagnóstico", "Ambiente", "Armazenamento", "Integrações", "Perfis de triagem"]
 )
+
+with aba_perfis:
+    configurar_perfis()
 
 with aba_diagnostico:
     exibir_diagnostico()

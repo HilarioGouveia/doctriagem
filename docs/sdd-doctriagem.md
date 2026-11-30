@@ -2,11 +2,11 @@
 
 **Projeto:** DocTriagem — Agente Autônomo para Triagem, Extração e Roteamento de Documentos em geral
 
-**Versão do documento:** 1.1
+**Versão do documento:** 1.2
 
-**Atualização:** 27/11/2026
+**Atualização:** 29/11/2026
 
-**Status:** Fluxos síncrono e assíncrono implementados. Consultas e registro de origem validados em PostgreSQL temporário. Homologação ponta a ponta do fluxo assíncrono e ensaios de capacidade pendentes.
+**Status:** Fluxos síncrono e assíncrono implementados. Busca híbrida disponível para documentos do fluxo síncrono com índice persistido. Homologação ponta a ponta do fluxo assíncrono e ensaios de capacidade pendentes.
 
 **Ecossistema:** Python 3.11, PostgreSQL 17+, LangGraph, FastAPI, Streamlit e armazenamento de objetos compatível com o adaptador OCI.
 
@@ -18,13 +18,13 @@
 
 Ambientes hospitalares, clínicas e operadoras de saúde processam volumes massivos de laudos, prescrições, atestados e guias TISS/TUSS diariamente. O trabalho manual de digitação e triagem gera atrasos no fluxo de pronto-atendimento e custos com glosas hospitalares. O **DocTriagem** provê um pipeline autônomo com inteligência multimodal para classificar documentos clínicos, extrair dados essenciais estruturados, aplicar regras de contingência (*Human-in-the-Loop*) e persistir o ciclo de vida documental em armazenamento configurável (memória, emulador OCI ou OCI real).
 
-O fluxo assíncrono também atende conferência fiscal e organiza a ingestão individual e em lote. Cada execução registra o perfil e sua versão para aplicar as regras esperadas no processamento e no reprocessamento.
+Os perfis Clínico, Geral e Nota fiscal cobrem documentos de saúde, documentos administrativos e conferência fiscal. Cada execução registra o perfil e a versão aplicada. O fluxo assíncrono organiza ingestões individuais e em lote.
 
 ### 1.2 Requisitos Mandatórios (MVP)
 
-* **Ingestão multimodal:** O fluxo síncrono aceita requisições JSON e uploads PDF, JPG/JPEG, PNG, TXT ou JSON. Na ingestão assíncrona, o perfil fiscal também aceita XML de NF-e modelo 55.
+* **Ingestão multimodal** via requisições JSON e uploads PDF, JPG/JPEG, PNG, TXT ou JSON. O perfil Nota fiscal também aceita XML de NF-e modelo 55.
 
-* **Classificação e Extração Estruturada:** Identificação da categoria documental e extração tipada de dados do paciente, médico solicitante (CRM), hipótese diagnóstica, CID-10 e medicamentos utilizando LLMs.
+* **Classificação e extração estruturada** com schemas por perfil e leitura determinística de XML de NF-e quando aplicável.
 
 * **Grafo de Decisão Condicional:** Orquestração de regras clínicas com nós e arestas condicionais (*Conditional Edges*) para detecção de urgências e revisão humana independentes: um caso pode exigir ambas.
 
@@ -95,8 +95,11 @@ class TipoArquivoEnum(str, Enum):
     IMAGEM = "IMAGEM"
     JSON = "JSON"
     TEXTO = "TEXTO"
+    XML = "XML"
 
 class TriagemRequestDTO(BaseModel):
+    perfil_dominio: str = "clinico"
+    acompanhamento_id: UUID | None = None
     documento_id: str
     tipo_arquivo: TipoArquivoEnum
     documento_texto: Optional[str] = None
@@ -112,7 +115,7 @@ validação estrita quando `tipo_arquivo=TEXTO`. Os bytes devem ser UTF-8, com B
 opcional. Acentos e quebras de linha são preservados; o original é armazenado sem
 alteração. Texto em `documento_texto` permanece literal, mesmo se parecer Base64.
 
-O upload aceita PDF, PNG, JPG/JPEG, TXT e JSON, identificados por extensão ou MIME. Formato não
+O upload aceita PDF, PNG, JPG/JPEG, TXT, JSON e XML no perfil Nota fiscal, identificados por extensão ou MIME. Formato não
 reconhecido retorna 415; arquivo sem bytes retorna 400; TXT sem texto útil, com
 codificação inválida ou caracteres binários de controle retorna 422. Base64 inválido
 para TEXTO enviado via JSON também retorna 422, sem chamar a extração. Essa validação
@@ -120,7 +123,9 @@ não equivale à inspeção completa de assinatura e conteúdo de todos os forma
 
 ### 3.2 DTO de Saída Padronizado (`TriagemResponseDTO`)
 
-Exemplo de resposta de urgência sem pendências (contrato em `application/dtos/output_response.py`):
+O contrato `TriagemResponseDTO` registra a classificação, a decisão, o estado do armazenamento e `resultado_perfil`. Este último informa perfil, versão, campos extraídos, conflitos, prioridade, confiança e destino. `dados_extraidos` contém a projeção clínica quando aplicável. O estado da indexação tem consulta própria por documento e execução.
+
+A resposta abaixo destaca os campos legados da triagem clínica em um exemplo sintético parcial.
 
 ```json
 {
@@ -243,7 +248,32 @@ O diagrama do [README](README.md) mostra o fluxo completo da fila até o registr
 
 ---
 
+### 4.4 Políticas de perfil e provedores
+
+O catálogo publica versões de perfil com schema de extração, instruções, limiar de confiança, campos obrigatórios, destinos e regras próprias. **Configurações** permite ajustar as políticas expostas pelo perfil e publicar uma versão com controle de concorrência. Cada execução usa a versão registrada.
+
+O LangGraph organiza os fluxos através da porta `LLMPort`. A fábrica da triagem operacional instancia Gemini. No worker, Ollama é configurável e o escalonamento externo para Gemini depende do perfil e da política em vigor. O adaptador OpenAI existente usa o schema clínico. Sua adaptação aos perfis e seleção na fábrica são trabalho futuro. Groq segue como opção para avaliação de classificação, resumo e geração textual. A integração de um segundo provedor pode reutilizar a porta e os grafos existentes.
+
 ## 5. Armazenamento e execução local
+
+### 5.1 Índice híbrido e Busca inteligente
+
+A API agenda a indexação após o fluxo síncrono confirmar o salvamento do original e do relatório. A tarefa roda em segundo plano no processo FastAPI. O índice é persistido por execução em `indices_rag/<hash-do-documento>/<execução>.json`, no mesmo adaptador de armazenamento da triagem. Em modo memória, os índices duram enquanto o processo da API estiver ativo.
+
+O indexador divide o texto em trechos com sobreposição e persiste um índice invertido. Para PDFs textuais usa o texto do original. Para imagem ou PDF sem texto disponível, pode indexar os campos extraídos. A representação semântica usa vetores gerados pelo Ollama local e registra o modelo usado. Com o modelo indisponível, o índice por termos continua pesquisável. Uma tarefa interrompida pode ser reagendada pelo painel.
+
+| Operação | Contrato |
+| --- | --- |
+| `GET /triagem/rag/indice` | Consulta o estado e os metadados por documento e execução. |
+| `POST /triagem/rag/indice` | Agenda a indexação ou reindexação a partir de um relatório persistido. |
+| `POST /triagem/rag/buscar` | Recupera trechos por termos em uma execução. |
+| `POST /triagem/rag/buscar-documentos` | Combina as classificações lexical e semântica dos relatórios indexados do catálogo, com filtros opcionais por perfil e período. |
+
+As rotas de busca seguem a autenticação da API. A busca global usa o catálogo de relatórios e devolve trechos com referência à execução. Os vetores e o índice invertido ficam no armazenamento interno. Os documentos indexados antes da introdução dos embeddings continuam disponíveis pela busca lexical e podem ganhar vetores por reindexação.
+
+### 5.2 Painel e armazenamento configurável
+
+Nova triagem apresenta Ingestão, Extração, Classificação, Validação, Roteamento e Armazenamento em uma página com atalhos e estados por etapa. O card de indexação mostra status, fonte, quantidade de trechos, versão e horário. A Busca inteligente abre pela Dock ou pela barra lateral. O Dashboard, no Módulo Gerencial, consolida indicadores operacionais e estima horas economizadas com os tempos manuais configurados por perfil.
 
 `STORAGE_MODE` seleciona `memory`, `emulator` ou `oci`, por meio de
 `infrastructure/oci_client/storage_factory.py`. Falhas em OCI ou emulador não

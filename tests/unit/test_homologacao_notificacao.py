@@ -47,6 +47,10 @@ def test_notificacao_apos_homologacao(destino, decisao, persistido, retorno, exc
         use_case.notifier.enviar_alerta_urgencia.assert_called_once_with(
             canal="Alerta_Plantao_Medico",
             mensagem="ALERTA URGENTE: Paciente Paciente Teste despachado para emergência médica.",
+            contexto={
+                "documento_id": payload.documento_id, "perfil_dominio": "clinico",
+                "prioridade_documento": "Urgente", "resumo": "Alta prioridade confirmada em revisão humana.",
+            },
         )
         chamadas = [chamada[0] for chamada in use_case.mock_calls]
         assert chamadas.index("storage.mover_objeto") < chamadas.index("notifier.enviar_alerta_urgencia")

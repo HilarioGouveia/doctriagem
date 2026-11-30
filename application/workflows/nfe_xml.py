@@ -17,6 +17,7 @@ VALOR_XML = re.compile(r"[0-9]{1,13}(?:\.[0-9]{1,2})?")
 @dataclass
 class LeituraNFe:
     campos: dict
+    chave_acesso: str | None
     total_produtos_centavos: int | None
     itens_compoem_total: list[bool | None]
 
@@ -56,7 +57,9 @@ def ler_nfe_xml(conteudo: bytes) -> LeituraNFe:
             "descricao": ler_campo(detalhe, "nfe:prod/nfe:xProd") or "Item sem descrição",
             "valor_total_centavos": ler_centavos(detalhe, "nfe:prod/nfe:vProd"),
         })
+    identificador = nota.get("Id", "")
     return LeituraNFe(
+        chave_acesso=identificador[3:] if identificador.startswith("NFe") else None,
         campos={
             "tipo_documento": "Nota fiscal", "numero_nota": ler_campo(nota, "nfe:ide/nfe:nNF"),
             "cnpj_emitente": ler_campo(nota, "nfe:emit/nfe:CNPJ"),
