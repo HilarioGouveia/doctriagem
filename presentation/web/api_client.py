@@ -12,9 +12,9 @@ def cabecalhos():
     return {"Authorization": "Bearer " + token} if token else {}
 
 
-def consultar(caminho, **kwargs):
+def consultar(caminho, *, timeout=15, **kwargs):
     headers = {**kwargs.pop("headers", {}), **cabecalhos()}
-    resposta = requests.get(f"{API_URL}/{caminho}", timeout=15, headers=headers, **kwargs)
+    resposta = requests.get(f"{API_URL}/{caminho}", timeout=timeout, headers=headers, **kwargs)
     resposta.raise_for_status()
     return resposta.json()
 

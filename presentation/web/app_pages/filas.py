@@ -3,8 +3,9 @@ from datetime import datetime
 import requests
 import streamlit as st
 from presentation.web import api_client
+from application.use_cases.identidade_documento import tem_alta_prioridade
 from presentation.web.components.canais_origem import selecionar_canal_origem
-from presentation.web.components.documentos import chave_documento
+from presentation.web.components.documentos import chave_documento, nome_perfil, referencia_documento
 from presentation.web.components.layout import cabecalho, indicadores, estado_vazio, nome_destino
 from presentation.web.views.filas_assincronas import renderizar_filas_assincronas
 
@@ -26,11 +27,12 @@ def horario(valor):
 def cartao(item):
     doc = item.get("documento") or {}
     classificacao = doc.get("classificacao") or {}
-    paciente = (doc.get("dados_extraidos", {}).get("paciente") or {}).get("nome")
     decisao = doc.get("decisao_roteamento") or {}
     with st.container(border=True):
         st.markdown("**" + item["documento_id"] + "**")
-        st.write(paciente or "Paciente ainda não identificado")
+        st.caption(nome_perfil(doc or item))
+        if referencia := referencia_documento(doc):
+            st.write(referencia)
         st.caption(classificacao.get("tipo_documento") or "Categoria ainda não identificada")
         if doc.get("erro_extracao"):
             st.badge("Extração não realizada", color="orange")
@@ -88,14 +90,16 @@ def quadro():
         ("Documentos no fluxo", len(registros)),
         ("Em análise", sum(r["etapa"] == "em_analise" for r in registros)),
         ("Em revisão", sum(r["etapa"] == "revisao_humana" for r in registros)),
-        ("Classificados urgentes", sum(not (r.get("documento") or {}).get("erro_extracao") and (r.get("documento") or {}).get("classificacao", {}).get("nivel_prioridade") == "Urgente" for r in registros)),
+        ("Alta prioridade", sum(tem_alta_prioridade(item.get("documento") or {}) for item in registros)),
     ])
     with st.container(border=True):
         esquerda, direita = st.columns(2)
         with esquerda:
-            busca = st.text_input("Buscar documento ou paciente", key="filas_busca", placeholder="ID ou nome do paciente")
+            busca = st.text_input("Buscar por ID ou referência", key="filas_busca", placeholder="ID, nome ou título")
             prioridade = st.selectbox("Prioridade", ["Todas", "Urgente", "Prioritário", "Rotina"], key="filas_prioridade")
         with direita:
+            perfis = sorted({nome_perfil(r.get("documento") or r) for r in registros})
+            perfil = st.selectbox("Perfil", ["Todos"] + perfis, key="filas_perfil")
             tipos = sorted({(r.get("documento") or {}).get("classificacao", {}).get("tipo_documento") or "Não identificado" for r in registros})
             tipo = st.selectbox("Categoria", ["Todas"] + tipos, key="filas_categoria")
             destinos = sorted({(r.get("documento") or {}).get("decisao_roteamento", {}).get("destino_principal") for r in registros} - {None, ""})
@@ -104,8 +108,9 @@ def quadro():
     for item in registros:
         doc = item.get("documento") or {}
         classe = doc.get("classificacao") or {}
-        paciente = (doc.get("dados_extraidos", {}).get("paciente") or {}).get("nome") or ""
-        if busca.casefold() not in (item["documento_id"] + " " + paciente).casefold():
+        if perfil != "Todos" and nome_perfil(doc or item) != perfil:
+            continue
+        if busca.casefold() not in (item["documento_id"] + " " + referencia_documento(doc)).casefold():
             continue
         if prioridade != "Todas" and (doc.get("erro_extracao") or classe.get("nivel_prioridade") != prioridade):
             continue

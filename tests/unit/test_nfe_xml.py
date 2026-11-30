@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 import pytest
 
-from application.perfis_triagem import FISCAL_V1
+from application.perfis_triagem import FISCAL_V1, FISCAL_V3
 from presentation.api.main import app
 from scripts.worker_triagem import avaliar_documento, processar_proxima
 
@@ -70,7 +70,7 @@ def test_ingestao_xml_usa_perfil_fiscal_e_preserva_original():
         resposta = cliente.post("/ingestao/documentos", data={"perfil_dominio": "fiscal"},
                                files={"arquivo": ("nfe.xml", original, "application/xml")})
     assert resposta.status_code == 202, resposta.text
-    assert registrar.call_args.args[2] is FISCAL_V1
+    assert registrar.call_args.args[2] is FISCAL_V3
     assert registrar.call_args.args[-2:] == (".xml", original)
 
 

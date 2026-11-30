@@ -34,7 +34,7 @@ def test_perfil_fiscal_simulado_confere_totais(arquivo, revisao):
 
 def test_ollama_recebe_esquema_fiscal():
     adaptador = OllamaLLMAdapter("http://127.0.0.1:11434", "modelo", 1,
-                                esquema=FISCAL_V1.esquema_ollama, instrucao=FISCAL_V1.instrucao_ollama)
+                                esquema=FISCAL_V1.esquema_extracao, instrucao=FISCAL_V1.instrucao_extracao)
     with patch("requests.post") as post:
         post.return_value.json.return_value = {"message": {"content": json.dumps({
             "tipo_documento": "Nota fiscal", "numero_nota": "123", "score_confianca": 0.9,

@@ -44,7 +44,7 @@ def test_aprovacao_so_envia_apos_confirmacao_com_resumo_das_alteracoes():
         botao(app, "Confirmar e salvar decisão").click().run()
         assert not app.exception
         enviar.assert_called_once()
-        assert enviar.call_args.args[1]["paciente_nome"] == "Paciente conferido"
+        assert enviar.call_args.args[1]["campos_revisados"]["paciente_nome"] == "Paciente conferido"
         assert enviar.call_args.args[1]["decisao"] == "aprovar"
 
 
@@ -69,3 +69,31 @@ def test_atualizacao_da_pendencia_invalida_confirmacao():
         assert not app.exception
         assert not any(b.label == "Confirmar e salvar decisão" for b in app.button)
         enviar.assert_not_called()
+
+
+
+def test_formulario_assincrono_fiscal_envia_total_em_centavos():
+    script = """
+from presentation.web.views.auditoria_assincrona import registrar_decisao
+registrar_decisao("exec-fiscal", {
+    "campos_extraidos": {
+        "numero_nota": "002", "cnpj_emitente": "00000001000136", "valor_total_centavos": 12000,
+    },
+}, True, "fiscal", "1")
+"""
+    with patch("presentation.web.api_client.enviar_ingestao") as enviar:
+        app = AppTest.from_string(script, default_timeout=30).run()
+        assert not app.exception
+        assert app.number_input[0].label == "Total da nota (R$)"
+        assert app.number_input[0].value == 120.0
+        app.number_input[0].set_value(0.0)
+        app.text_area[0].set_value("Total conferido.")
+        app.checkbox[0].check()
+        botao(app, "Registrar aprovação").click().run()
+        assert not app.exception
+        enviar.assert_called_once_with("execucoes/exec-fiscal/revisao", json={
+            "decisao": "aprovar", "parecer": "Total conferido.", "destino": "Conferencia_Fiscal",
+            "campos_revisados": {
+                "numero_nota": "002", "cnpj_emitente": "00000001000136", "valor_total_centavos": 0,
+            },
+        })

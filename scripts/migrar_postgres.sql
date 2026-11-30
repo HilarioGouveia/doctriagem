@@ -79,4 +79,14 @@ SELECT NOT EXISTS (
 INSERT INTO doctriagem.migracoes (versao) VALUES (6);
 \endif
 
+SELECT NOT EXISTS (
+    SELECT 1 FROM doctriagem.migracoes WHERE versao = 7
+) AS aplicar_007
+\gset
+
+\if :aplicar_007
+\ir migrations/007_tempos_triagem.sql
+INSERT INTO doctriagem.migracoes (versao) VALUES (7);
+\endif
+
 COMMIT;

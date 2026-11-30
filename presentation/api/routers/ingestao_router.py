@@ -2,15 +2,15 @@
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import PurePosixPath
-from typing import Annotated, Literal, get_args
+from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from application.perfis_triagem import PERFIS_PUBLICADOS, PerfilTriagem
-from application.workflows.fiscal import DESTINO_FISCAL, cnpj_valido
+from application.perfis_triagem import CLINICO_V1, PERFIS_PUBLICADOS, PerfilTriagem
+from infrastructure.oci_client.catalogo_factory import get_catalogo_perfis
 from config.settings import settings
 from infrastructure.oci_client.storage_factory import get_storage_adapter
 
@@ -26,10 +26,6 @@ FORMATOS = {
 }
 LIMITE_ARQUIVO = 200 * 1024 * 1024
 
-DestinoClinico = Literal[
-    "Prontuario_Eletronico_Paciente", "Farmacia_Hospitalar",
-    "Auditoria_de_Autorizacoes", "Fila_Emergencia_Medica",
-]
 TextoCorrigido = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1000)]
 EstadoExecucao = Literal["pendente", "processando", "aguardando_revisao", "concluida", "falhou"]
 
@@ -41,7 +37,9 @@ class RevisaoExecucaoDTO(BaseModel):
     crm: TextoCorrigido = ""
     diagnostico: TextoCorrigido = ""
     cid: TextoCorrigido = ""
-    destino: DestinoClinico | Literal["Conferencia_Fiscal"] | None = None
+    destino: str | None = None
+    campos_revisados: dict[str, Any] | None = None
+    tempo_revisao_minutos: int | None = Field(default=None, ge=0, strict=True)
     numero_nota: TextoCorrigido = ""
     cnpj_emitente: TextoCorrigido = ""
     valor_total_centavos: int | None = Field(None, ge=0)
@@ -67,7 +65,9 @@ def conectar():
 
 @router.get("/perfis")
 def listar_perfis():
-    return [{"id": perfil.id, "nome": perfil.nome, "versao": perfil.versao} for perfil in PERFIS_PUBLICADOS.values()]
+    catalogo = get_catalogo_perfis()
+    return [{"id": perfil.id, "nome": perfil.nome, "versao": perfil.versao}
+            for perfil in (catalogo.obter_ativo(perfil_id) for perfil_id in PERFIS_PUBLICADOS)]
 
 
 @router.post("/lotes", status_code=201)
@@ -297,7 +297,7 @@ async def enviar_documento(
 ):
     if canal_origem is not None and canal_origem not in settings.DOCTRIAGEM_CANAIS_ORIGEM:
         raise HTTPException(422, "Canal de origem desconhecido.")
-    perfil = PERFIS_PUBLICADOS.get(perfil_dominio)
+    perfil = await run_in_threadpool(lambda: get_catalogo_perfis().obter_ativo(perfil_dominio))
     if perfil is None:
         raise HTTPException(422, "Perfil de triagem desconhecido.")
     nome = PurePosixPath((arquivo.filename or "").replace("\\", "/")).name
@@ -313,7 +313,7 @@ async def enviar_documento(
         raise HTTPException(413, "O arquivo excede 200 MiB.")
 
     return await run_in_threadpool(
-        registrar_documento, documento_id or uuid4(), lote_id, perfil, nome, extensao, conteudo, canal_origem
+        registrar_documento, documento_id or uuid4(), lote_id, perfil, nome, extensao, conteudo, canal_origem=canal_origem
     )
 
 
@@ -390,14 +390,22 @@ def listar_revisoes(offset: int = Query(0, ge=0), limite: int = Query(25, ge=1, 
     return {"pendencias": pendencias[:limite], "tem_mais": len(pendencias) > limite}
 
 
-@router.get("/urgencias")
-def listar_urgencias(offset: int = Query(0, ge=0), limite: int = Query(25, ge=1, le=100)):
+@router.get("/urgencias", include_in_schema=False)
+@router.get("/alta-prioridade")
+def listar_alta_prioridade(
+    offset: int = Query(0, ge=0), limite: int = Query(25, ge=1, le=100), perfil: str | None = None,
+):
+    if perfil is not None and perfil not in PERFIS_PUBLICADOS:
+        raise HTTPException(422, "Perfil de triagem desconhecido.")
     with conectar() as banco:
         casos = banco.execute(
             """
-            SELECT e.id AS execucao_id, e.documento_id, e.estado, e.criada_em,
+            SELECT e.id AS execucao_id, e.documento_id, e.estado, e.criada_em, e.perfil,
                    d.nome_arquivo, d.lote_id, e.resultado->>'justificativa' AS justificativa,
-                   e.resultado #>> '{campos_extraidos,tipo_documento}' AS tipo_documento,
+                   coalesce(e.resultado->>'tipo_documento',
+                            e.resultado #>> '{campos_extraidos,tipo_documento}') AS tipo_documento,
+                   coalesce(e.resultado #>> '{campos_extraidos,titulo}',
+                            e.resultado #>> '{campos_extraidos,numero_nota}') AS referencia,
                    coalesce(e.resultado #>> '{revisao_humana,paciente_nome}',
                             e.resultado #>> '{campos_extraidos,paciente,nome}') AS paciente,
                    coalesce(e.resultado #>> '{revisao_humana,destino}',
@@ -406,11 +414,12 @@ def listar_urgencias(offset: int = Query(0, ge=0), limite: int = Query(25, ge=1,
             JOIN doctriagem.documentos d ON d.id = e.documento_id
             WHERE (e.resultado @> '{"alta_prioridade":true}'::jsonb
                    OR e.resultado @> '{"revisao_humana":{"decisao":"aprovar","destino":"Fila_Emergencia_Medica"}}'::jsonb)
+              AND (%s::text IS NULL OR e.perfil = %s)
               AND (e.resultado #>> '{revisao_humana,decisao}') IS DISTINCT FROM 'rejeitar'
             ORDER BY e.criada_em DESC, e.id DESC
             LIMIT %s OFFSET %s
             """,
-            (limite + 1, offset),
+            (perfil, perfil, limite + 1, offset),
         ).fetchall()
     return {"casos": casos[:limite], "tem_mais": len(casos) > limite}
 
@@ -443,30 +452,39 @@ def obter_original_execucao(execucao_id: UUID):
 def registrar_revisao(execucao_id: UUID, revisao: RevisaoExecucaoDTO):
     from psycopg.types.json import Jsonb
 
-    decisao = revisao.model_dump(include={"decisao", "parecer"})
+    decisao = revisao.model_dump(include={"decisao", "parecer", "tempo_revisao_minutos"}, exclude_none=True)
     with conectar() as banco:
         execucao = banco.execute(
-            "SELECT perfil, estado FROM doctriagem.execucoes WHERE id = %s", (execucao_id,),
+            "SELECT perfil, versao_perfil, estado FROM doctriagem.execucoes WHERE id = %s", (execucao_id,),
         ).fetchone()
         if not execucao:
             raise HTTPException(404, "Execução não encontrada.")
         if execucao["estado"] != "aguardando_revisao":
             raise HTTPException(409, "A execução não está mais aguardando revisão.")
+        perfil = get_catalogo_perfis().obter(execucao["perfil"], execucao["versao_perfil"])
+        if perfil is None:
+            raise HTTPException(422, "Versão do perfil indisponível para revisão.")
         if revisao.decisao == "aprovar":
-            if execucao["perfil"] == "fiscal":
-                if not (revisao.numero_nota and cnpj_valido(revisao.cnpj_emitente)
-                        and revisao.valor_total_centavos is not None and revisao.destino == DESTINO_FISCAL):
-                    raise HTTPException(422, "Informe número, CNPJ válido, total e destino fiscal.")
-                campos = {"numero_nota", "cnpj_emitente", "valor_total_centavos", "destino"}
+            if revisao.destino not in dict(perfil.destinos):
+                raise HTTPException(422, "Destino não permitido para este perfil.")
+            decisao["destino"] = revisao.destino
+            campos = revisao.campos_revisados
+            legado = perfil.id in {CLINICO_V1.id, "fiscal"}
+            if campos is None and legado:
+                campos = revisao.model_dump(include=set(perfil.esquema_revisao.model_fields))
+            try:
+                corrigidos = perfil.esquema_revisao.model_validate(campos, strict=True).model_dump()
+            except ValidationError as exc:
+                raise HTTPException(422, "Confira os identificadores e valores informados.") from exc
+            if legado:
+                decisao.update(corrigidos)
             else:
-                if not (revisao.paciente_nome and revisao.crm and revisao.destino in get_args(DestinoClinico)):
-                    raise HTTPException(422, "Para aprovar, informe paciente, CRM e destino clínico.")
-                campos = {"paciente_nome", "crm", "diagnostico", "cid", "destino"}
-            decisao.update(revisao.model_dump(include=campos))
+                decisao["campos_revisados"] = corrigidos
         atualizada = banco.execute(
             """
             UPDATE doctriagem.execucoes
-            SET estado = 'concluida', resultado = coalesce(resultado, '{}'::jsonb) ||
+            SET estado = 'concluida', revisao_concluida_em = clock_timestamp(),
+                resultado = coalesce(resultado, '{}'::jsonb) ||
                 jsonb_build_object('revisao_humana', %s::jsonb || jsonb_build_object('registrada_em', now()))
             WHERE id = %s AND estado = 'aguardando_revisao'
             RETURNING id AS execucao_id, estado, resultado->'revisao_humana' AS revisao

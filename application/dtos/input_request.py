@@ -3,6 +3,7 @@ import binascii
 import json
 from enum import Enum
 from typing import Optional
+from uuid import UUID
 from pydantic import BaseModel, Field
 
 
@@ -15,10 +16,13 @@ class TipoArquivoEnum(str, Enum):
     IMAGEM = "IMAGEM"
     JSON = "JSON"
     TEXTO = "TEXTO"
+    XML = "XML"
 
 
 class TriagemRequestDTO(BaseModel):
     """Schema de entrada para requisição de processamento clínico."""
+    perfil_dominio: str = "clinico"
+    acompanhamento_id: UUID | None = None
     documento_id: str = Field(
         ..., min_length=1,
         description="Identificador único do documento", 
@@ -44,6 +48,14 @@ class TriagemRequestDTO(BaseModel):
 
     def conteudo_para_extracao(self) -> Optional[str]:
         """Decodifica arquivos textuais sem reinterpretar texto enviado literalmente."""
+        if self.tipo_arquivo == TipoArquivoEnum.XML:
+            try:
+                if not self.arquivo_base64 or not base64.b64decode(self.arquivo_base64, validate=True):
+                    raise ValueError
+            except (binascii.Error, ValueError) as exc:
+                raise ValueError("Envie um arquivo XML em Base64 válido.") from exc
+            return self.arquivo_base64
+
         if self.tipo_arquivo == TipoArquivoEnum.JSON:
             try:
                 texto = (

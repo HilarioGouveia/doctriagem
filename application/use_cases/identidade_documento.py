@@ -57,3 +57,29 @@ def identificar_relatorio(doc, caminho):
     doc["legado"] = not doc.get("criado_em")
     doc["armazenamento_oci"] = {**doc.get("armazenamento_oci", {}), "caminho_objeto": caminho}
     return doc
+
+
+def tem_alta_prioridade(doc):
+    """Identifica alta prioridade no resultado e reconhece relatórios anteriores."""
+    caminho = doc.get("registro_id") or (doc.get("armazenamento_oci") or {}).get("caminho_objeto") or ""
+    if caminho.startswith("processados/rejeitados/"):
+        return False
+    resultado = doc.get("resultado_perfil") or {}
+    if "alta_prioridade" in resultado:
+        return bool(resultado["alta_prioridade"])
+    if doc.get("erro_extracao"):
+        return False
+    return (
+        caminho.startswith("processados/urgentes/")
+        or (doc.get("classificacao") or {}).get("nivel_prioridade") == "Urgente"
+        or (doc.get("decisao_roteamento") or {}).get("destino_principal") == "Fila_Emergencia_Medica"
+    )
+
+
+def listar_relatorios(storage, bucket, prefixos=("processados/", "auditoria_humana/")):
+    for prefixo in prefixos:
+        for chave in storage.listar_objetos_por_prefixo(bucket, prefixo):
+            if chave.endswith(".json"):
+                doc = storage.obter_json(bucket, chave)
+                if doc:
+                    yield identificar_relatorio(doc, chave)

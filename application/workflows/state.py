@@ -12,6 +12,9 @@ class WorkflowTriagemState(TypedDict, total=False):
     dados_llm: Optional[Dict[str, Any]]
     score_confianca: float
     achado_critico: bool
+    alta_prioridade: bool
+    verificar_reenvio_fiscal: bool
+    conflitos_detectados: List[Dict[str, str]]
     erro_extracao: Optional[Dict[str, str]]
 
     # Decisão de Roteamento

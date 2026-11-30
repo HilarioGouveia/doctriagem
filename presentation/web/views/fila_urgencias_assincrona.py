@@ -3,38 +3,46 @@ import requests
 import streamlit as st
 
 from presentation.web import api_client
+from application.perfis_triagem import PERFIS_PUBLICADOS
+from presentation.web.components.documentos import nome_perfil
 from presentation.web.components.layout import estado_vazio, nome_destino
 
 
-def renderizar_urgencias_assincronas():
+def renderizar_alta_prioridade_assincrona():
     limite = 25
-    offset = st.session_state.get("urgencias_assincronas_offset", 0)
+    perfis = {None: "Todos", **{perfil.id: perfil.nome for perfil in PERFIS_PUBLICADOS.values()}}
+    perfil = st.selectbox("Perfil de triagem", list(perfis), format_func=perfis.get, key="perfil_prioridade_assincrona")
+    anterior, offset = st.session_state.get("pagina_prioridade_assincrona", (None, 0))
+    if anterior != perfil:
+        offset = 0
+    params = {"offset": offset, "limite": limite}
+    if perfil:
+        params["perfil"] = perfil
     try:
-        pagina = api_client.consultar_ingestao("urgencias", params={"offset": offset, "limite": limite})
+        pagina = api_client.consultar_ingestao("alta-prioridade", params=params)
     except (requests.RequestException, ValueError):
-        st.error("Não foi possível consultar as urgências assíncronas. Verifique a API e o PostgreSQL.")
+        st.error("Não foi possível consultar a fila assíncrona de alta prioridade. Verifique a API e o PostgreSQL.")
         return
 
-    st.caption("Prioridade documental. Esta lista não confirma atendimento ou envio de alertas.")
     if offset or pagina["tem_mais"]:
         anterior, seguinte = st.columns(2)
         if anterior.button("Página anterior", disabled=offset == 0):
-            st.session_state.urgencias_assincronas_offset = max(0, offset - limite)
+            st.session_state.pagina_prioridade_assincrona = (perfil, max(0, offset - limite))
             st.rerun()
         if seguinte.button("Próxima página", disabled=not pagina["tem_mais"]):
-            st.session_state.urgencias_assincronas_offset = offset + limite
+            st.session_state.pagina_prioridade_assincrona = (perfil, offset + limite)
             st.rerun()
 
     if not pagina["casos"]:
-        estado_vazio("Nenhum documento urgente", "As execuções de alta prioridade aparecerão nesta fila.", ":material/emergency:")
+        estado_vazio("Nenhum documento de alta prioridade", "As execuções de alta prioridade aparecerão nesta fila.", ":material/emergency:")
         return
 
     for caso in pagina["casos"]:
         execucao_id = caso["execucao_id"]
         with st.container(border=True):
             st.badge("Alta prioridade", color="red", icon=":material/emergency:")
-            st.subheader(caso["paciente"] or caso["nome_arquivo"])
-            st.caption(f"{caso['nome_arquivo']} · {caso['tipo_documento'] or 'Documento clínico'} · {execucao_id}")
+            st.subheader(caso["paciente"] or caso.get("referencia") or caso["nome_arquivo"])
+            st.caption(f"{caso['nome_arquivo']} · {nome_perfil(caso)} · {caso['tipo_documento'] or 'Tipo não identificado'} · {execucao_id}")
             if caso["justificativa"]:
                 st.write(caso["justificativa"])
             st.write("**Destino:**", nome_destino(caso["destino"]))

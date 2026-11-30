@@ -1,12 +1,76 @@
 """Consultas do painel. Não realizam chamadas de inferência ou envio de alertas."""
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Literal
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from infrastructure.oci_client.client_factory import get_triagem_use_case
 from config.settings import settings
-from application.use_cases.acompanhar_fluxo import consultar_fluxo
-from application.use_cases.identidade_documento import identificar_relatorio
+from application.use_cases.acompanhar_fluxo import chave_fluxo, consultar_fluxo
+from application.use_cases.identidade_documento import listar_relatorios
+from application.use_cases.indicadores import FUSO_PAINEL, registro_assincrono, registro_sincrono, resumir_indicadores
+from application.perfis_triagem import PERFIS_PUBLICADOS
+from infrastructure.oci_client.catalogo_factory import get_catalogo_perfis
+from presentation.api.routers.ingestao_router import conectar
 
 router = APIRouter(prefix="/triagem", tags=["Painel"])
+
+
+@router.get("/indicadores")
+def consultar_indicadores(
+    inicio: date, fim: date, fluxo: Literal["todos", "sincrono", "assincrono"] = "todos",
+    perfil: str | None = None,
+):
+    if inicio > fim or fim == date.max:
+        raise HTTPException(422, "Informe um período válido.")
+    if perfil is not None and perfil not in PERFIS_PUBLICADOS:
+        raise HTTPException(422, "Perfil de triagem desconhecido.")
+    de = datetime.combine(inicio, time.min, FUSO_PAINEL)
+    ate = datetime.combine(fim + timedelta(days=1), time.min, FUSO_PAINEL)
+    registros = []
+    indisponiveis = {}
+    assincrono_configurado = bool(settings.DOCTRIAGEM_DATABASE_URL.get_secret_value())
+    if fluxo != "assincrono":
+        try:
+            from infrastructure.oci_client.storage_factory import get_storage_adapter
+
+            fatos = consultar_fluxo(get_storage_adapter(), settings.OCI_BUCKET_NAME)
+            registros.extend(registro_sincrono(registro) for registro in fatos)
+        except Exception:
+            indisponiveis["sincrono"] = "Armazenamento indisponível."
+    if fluxo != "sincrono" and assincrono_configurado:
+        try:
+            with conectar() as banco:
+                linhas = banco.execute(
+                    """
+                    SELECT documento_id, perfil, estado, criada_em, analise_iniciada_em,
+                           triagem_finalizada_em, revisao_concluida_em, reprocessamento_de,
+                           resultado, erro
+                    FROM doctriagem.execucoes
+                    WHERE (triagem_finalizada_em >= %s AND triagem_finalizada_em < %s)
+                       OR (revisao_concluida_em >= %s AND revisao_concluida_em < %s)
+                       OR estado = 'aguardando_revisao'
+                    """,
+                    (de, ate, de, ate),
+                ).fetchall()
+            registros.extend(registro_assincrono(linha) for linha in linhas)
+        except HTTPException as exc:
+            indisponiveis["assincrono"] = exc.detail
+    elif fluxo == "assincrono":
+        indisponiveis["assincrono"] = "PostgreSQL da ingestão não configurado."
+
+    perfis = (perfil,) if perfil else PERFIS_PUBLICADOS
+    tempos_manuais = {}
+    try:
+        catalogo = get_catalogo_perfis()
+        tempos_manuais = {chave: catalogo.obter_ativo(chave).tempo_manual_minutos for chave in perfis}
+    except Exception:
+        indisponiveis["estimativa"] = "Referências de tempo manual indisponíveis."
+
+    filtrados = (registro for registro in registros if perfil is None or registro.perfil == perfil)
+    indicadores = resumir_indicadores(filtrados, de, ate, datetime.now(timezone.utc), tempos_manuais)
+    return {"indicadores": indicadores, "fontes_indisponiveis": indisponiveis}
 
 
 @router.get("/armazenamento/objetos")
@@ -32,6 +96,15 @@ def consultar_diagnostico(conexoes: bool = False):
     # Funciona mesmo quando a inicialização dos adaptadores falha.
     from infrastructure.diagnostico import diagnosticar
     return diagnosticar(conexoes)
+
+
+@router.get("/progresso")
+def consultar_progresso(documento_id: str, acompanhamento_id: UUID, use_case=Depends(get_triagem_use_case)):
+    caminho = chave_fluxo(documento_id, acompanhamento_id.hex)
+    registro = use_case.storage.obter_json(use_case.bucket_name, caminho)
+    if not registro or registro.get("documento_id") != documento_id:
+        raise HTTPException(404, "Acompanhamento ainda indisponível.")
+    return {"etapa": registro["etapa"]}
 
 
 @router.get("/filas/processamento")
@@ -60,14 +133,7 @@ def consultar_integracoes(use_case=Depends(get_triagem_use_case)):
 
 @router.get("/historico")
 def listar_historico(use_case=Depends(get_triagem_use_case)):
-    documentos = []
-    for prefixo in ("processados/", "auditoria_humana/"):
-        for chave in use_case.storage.listar_objetos_por_prefixo(use_case.bucket_name, prefixo):
-            if chave.endswith(".json"):
-                doc = use_case.storage.obter_json(use_case.bucket_name, chave)
-                if doc:
-                    documentos.append(identificar_relatorio(doc, chave))
-    return documentos
+    return list(listar_relatorios(use_case.storage, use_case.bucket_name))
 
 
 @router.get("/original")

@@ -19,7 +19,7 @@ def renderizar_central_assincrona():
         if st.button("Abrir revisão humana", icon=":material/fact_check:"):
             st.session_state.abas_revisao = "Fila assíncrona"
             st.switch_page("app_pages/auditoria.py")
-        if st.button("Abrir urgências", icon=":material/emergency:"):
+        if st.button("Abrir alta prioridade", icon=":material/emergency:"):
             st.session_state.abas_urgencias = "Fila assíncrona"
             st.switch_page("app_pages/urgencias.py")
 

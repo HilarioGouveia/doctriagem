@@ -2,6 +2,8 @@ from enum import Enum
 from typing import Optional
 from pydantic import BaseModel, Field
 
+from application.dtos.resultado_perfil import ResultadoPerfilDTO
+
 
 class StatusProcessamentoEnum(str, Enum):
     PROCESSADO = "processado"
@@ -123,6 +125,7 @@ class TriagemResponseDTO(BaseModel):
     acompanhamento_fluxo_confirmado: bool = True
     erro_extracao: Optional[ErroExtracaoDTO] = None
     classificacao: ClassificacaoDTO
-    dados_extraidos: DadosExtraidosDTO
+    dados_extraidos: DadosExtraidosDTO | None
+    resultado_perfil: ResultadoPerfilDTO | None = None
     decisao_roteamento: DecisaoRoteamentoDTO
     armazenamento_oci: ArmazenamentoOciDTO

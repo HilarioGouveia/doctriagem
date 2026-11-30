@@ -8,12 +8,10 @@ from presentation.web.components.pdf_viewer import renderizar_visualizador_docum
 from presentation.web.components.layout import cabecalho, indicadores, estado_vazio
 from presentation.web.components.documentos import chave_documento, rotulo_documento
 
-DESTINOS = {
-    "Prontuario_Eletronico_Paciente": "Prontuário eletrônico",
-    "Farmacia_Hospitalar": "Farmácia hospitalar",
-    "Auditoria_de_Autorizacoes": "Auditoria de autorizações",
-    "Fila_Emergencia_Medica": "Emergência médica",
-}
+from application.perfis_triagem import CLINICO_V1
+from presentation.web.components.revisao import (
+    campos_obrigatorios_preenchidos, editar_campos_perfil, formatar_valor_revisao, metadados_revisao, valores_originais,
+)
 
 
 def renderizar_painel_auditoria(*, mostrar_cabecalho=True):
@@ -27,7 +25,7 @@ def renderizar_painel_auditoria(*, mostrar_cabecalho=True):
         st.error("Não foi possível consultar as pendências. Tente atualizar os dados.")
         return
     indicadores([("Documentos pendentes", len(fila)), ("Falhas de extração", sum(bool(d.get("erro_extracao")) for d in fila))])
-    st.caption("Revisão solicitada por dados incompletos, ambiguidade, falha de extração ou confiança inferior a 85%.")
+    st.caption("Revisão solicitada por dados incompletos, ambiguidade, falha de extração ou confiança abaixo do limiar do perfil.")
     if not fila:
         st.session_state.pop("confirmacao_auditoria", None)
         estado_vazio("Nenhum documento pendente", "As triagens que exigirem conferência aparecerão aqui.", ":material/fact_check:")
@@ -48,10 +46,20 @@ def renderizar_painel_auditoria(*, mostrar_cabecalho=True):
         selecionado = st.selectbox("Documento para revisão", ids, key="auditoria_documento_id", format_func=rotulos.get)
     doc = registros[selecionado]
     pendente = st.session_state.get("confirmacao_auditoria")
-    if pendente and pendente["original"] != doc:
+    if pendente and (pendente["original"] != doc or "campos_revisados" not in pendente["payload"]):
         del st.session_state.confirmacao_auditoria
         st.info("A pendência selecionada ou seus dados mudaram. Prepare a decisão novamente antes de confirmar.")
-    dados = doc.get("dados_extraidos", {})
+    resultado = doc.get("resultado_perfil") or {}
+    try:
+        metadados = metadados_revisao(
+            resultado.get("perfil", CLINICO_V1.id), resultado.get("versao_perfil", CLINICO_V1.versao),
+        )
+    except (requests.RequestException, ValueError):
+        st.error("Versão do perfil indisponível para revisão.")
+        return
+    destinos = metadados["destinos"]
+    dados = resultado.get("campos_extraidos") or doc.get("dados_extraidos") or {}
+    campos_originais = valores_originais(metadados, dados)
     origem = doc.get("armazenamento_oci", {}).get("caminho_objeto")
     esquerda, direita = st.columns(2, gap="large")
     with esquerda, st.container(border=True):
@@ -79,23 +87,25 @@ def renderizar_painel_auditoria(*, mostrar_cabecalho=True):
         st.subheader("Validação profissional", icon=":material/edit_note:")
         st.caption("Preencha os campos e escolha a decisão. Você revisará um resumo antes de confirmar o envio.")
         with st.form(f"auditoria_{selecionado}"):
-            paciente = st.text_input("Nome do paciente", value=(dados.get("paciente") or {}).get("nome") or "")
-            crm = st.text_input("CRM / UF", value=(dados.get("medico_solicitante") or {}).get("crm") or "", placeholder="123456-SP")
-            diagnostico = st.text_input("Diagnóstico principal", value=dados.get("diagnostico_principal") or "")
-            cid = st.text_input("CID-10", value=dados.get("cid_sugerido") or "")
-            destino = st.selectbox("Destino após aprovação", list(DESTINOS), format_func=DESTINOS.get)
+            campos_revisados = editar_campos_perfil(metadados, campos_originais)
+            destino = st.selectbox("Destino após aprovação", list(destinos), format_func=destinos.get)
             parecer = st.text_area("Parecer do auditor", placeholder="Descreva a conferência e as correções.")
+            tempo_revisao = st.number_input("Tempo gasto em revisão (minutos, opcional)", min_value=0, value=None, step=1)
             aprovar = st.form_submit_button("Aprovar e encaminhar", type="primary", icon=":material/check_circle:", width="stretch")
             rejeitar = st.form_submit_button("Rejeitar documento", icon=":material/block:", width="stretch")
         if aprovar or rejeitar:
             st.session_state.pop("confirmacao_auditoria", None)
-            if not parecer.strip() or (aprovar and (not paciente.strip() or not crm.strip())):
-                st.error("Registre o parecer. Para aprovar, informe também o paciente e o CRM.")
+            if not parecer.strip() or (aprovar and not campos_obrigatorios_preenchidos(metadados, campos_revisados)):
+                st.error("Registre o parecer e preencha os campos exigidos para aprovar.")
                 return
             if not origem:
                 st.error("Registro sem caminho de origem. Não é possível homologar.")
                 return
-            payload = dict(documento_id=doc["documento_id"], origem_oci_path=origem, paciente_nome=paciente, crm_retificado=crm, diagnostico=diagnostico, cid_homologado=cid, destino_aprovado=destino, parecer_auditor=parecer.strip(), decisao="aprovar" if aprovar else "rejeitar")
+            payload = dict(documento_id=doc["documento_id"], origem_oci_path=origem, destino_aprovado=destino,
+                           parecer_auditor=parecer.strip(), decisao="aprovar" if aprovar else "rejeitar")
+            if tempo_revisao is not None:
+                payload["tempo_revisao_minutos"] = tempo_revisao
+            payload["campos_revisados"] = campos_revisados if aprovar else {}
             st.session_state.confirmacao_auditoria = {"payload": payload, "original": deepcopy(doc)}
         pendente = st.session_state.get("confirmacao_auditoria")
         if pendente:
@@ -103,19 +113,21 @@ def renderizar_painel_auditoria(*, mostrar_cabecalho=True):
             st.subheader("Conferir decisão antes de salvar", icon=":material/rate_review:")
             st.write("**Documento:**", payload["documento_id"])
             st.write("**Decisão:**", "Aprovar e registrar destino" if payload["decisao"] == "aprovar" else "Rejeitar documento")
-            campos = [
-                ("Paciente", (dados.get("paciente") or {}).get("nome"), payload["paciente_nome"]),
-                ("CRM / UF", (dados.get("medico_solicitante") or {}).get("crm"), payload["crm_retificado"]),
-                ("Diagnóstico", dados.get("diagnostico_principal"), payload["diagnostico"]),
-                ("CID-10", dados.get("cid_sugerido"), payload["cid_homologado"]),
-            ]
-            alteracoes = [{"Campo": nome, "Registrado": anterior or "Não informado", "Proposto": novo or "Não informado"} for nome, anterior, novo in campos if (anterior or "") != novo]
+            alteracoes = []
+            for campo in metadados["campos_revisao"]:
+                chave = campo["id"]
+                if chave not in payload["campos_revisados"]:
+                    continue
+                antes = formatar_valor_revisao(campo, campos_originais[chave])
+                depois = formatar_valor_revisao(campo, payload["campos_revisados"][chave])
+                if antes != depois:
+                    alteracoes.append({"Campo": campo["rotulo"], "Registrado": antes, "Proposto": depois})
             if alteracoes:
                 st.dataframe(alteracoes, hide_index=True, alt="Alterações propostas pelo auditor antes de salvar")
             else:
-                st.caption("Nenhuma alteração nos campos clínicos editáveis.")
+                st.caption("Nenhuma alteração nos campos editáveis.")
             if payload["decisao"] == "aprovar":
-                st.write("**Destino proposto:**", DESTINOS[payload["destino_aprovado"]])
+                st.write("**Destino proposto:**", destinos[payload["destino_aprovado"]])
                 st.caption("Registrar destino não comprova entrega a um sistema externo.")
             st.write("**Parecer:**", payload["parecer_auditor"])
             st.caption("Este resumo contém os valores preparados. Se editar o formulário, escolha novamente a decisão para atualizar o resumo.")
@@ -127,6 +139,13 @@ def renderizar_painel_auditoria(*, mostrar_cabecalho=True):
             try:
                 with st.spinner("Salvando a decisão…"):
                     resposta = api_client.enviar("homologar", payload)
+            except requests.HTTPError as exc:
+                del st.session_state.confirmacao_auditoria
+                if exc.response is not None and exc.response.status_code == 422:
+                    st.error("Confira os campos e o destino informados antes de confirmar novamente.")
+                else:
+                    st.error("Não foi possível confirmar a decisão. Atualize a fila antes de tentar novamente.")
+                return
             except (requests.RequestException, ValueError):
                 del st.session_state.confirmacao_auditoria
                 st.error("Não foi possível confirmar a decisão. Atualize a fila antes de tentar novamente.")

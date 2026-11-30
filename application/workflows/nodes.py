@@ -1,12 +1,14 @@
-from application.workflows.rules import requer_auditoria, validar_formato_crm
+from application.workflows.politica import POLITICA_CLINICA_V1, PoliticaTriagem
+from application.workflows.rules import avaliar_conflitos_clinicos, requer_auditoria
 from domain.ports.llm_port import LLMPort
 from domain.exceptions import FalhaExtracaoIA
 from application.workflows.state import WorkflowTriagemState
 
 
 class TriagemNodes:
-    def __init__(self, llm_adapter: LLMPort):
+    def __init__(self, llm_adapter: LLMPort, politica: PoliticaTriagem = POLITICA_CLINICA_V1):
         self.llm_adapter = llm_adapter
+        self.politica = politica
 
     def no_extracao_multimodal(self, state: WorkflowTriagemState) -> WorkflowTriagemState:
         """Invoca o adaptador de IA para classificar e extrair entidades clínicas."""
@@ -18,13 +20,17 @@ class TriagemNodes:
             return {
                 "dados_llm": {}, "score_confianca": 0.0, "achado_critico": False,
                 "erro_extracao": {"codigo": exc.codigo, "mensagem": str(exc)},
+                "conflitos_detectados": [{"codigo": exc.codigo, "mensagem": str(exc)}],
             }
-        return {
+        extracao: WorkflowTriagemState = {
             "dados_llm": resultado,
             "score_confianca": resultado.get("score_confianca", 0.0),
             "achado_critico": resultado.get("achado_critico", False),
             "erro_extracao": None,
         }
+
+        extracao["conflitos_detectados"] = avaliar_conflitos_clinicos(extracao, self.politica)
+        return extracao
 
     def no_avaliar_urgencia(self, state: WorkflowTriagemState) -> WorkflowTriagemState:
         """Processa casos com achados clínicos críticos de alta gravidade."""
@@ -81,31 +87,10 @@ class TriagemNodes:
                 "notificacao_gerada": None,
                 "pasta_oci_sugerida": "auditoria_humana",
             }
-        score = state.get("score_confianca", 0.0)
-        dados = state.get("dados_llm") or {}
-        
-        motivos = []
-        if score < 0.85:
-            motivos.append(f"Score de confiança insuficiente ({score:.2f})")
-            
-        paciente = dados.get("paciente") or {}
-        if not str(paciente.get("nome") or "").strip():
-            motivos.append("Ausência de identificação do paciente")
-            
-        medico = dados.get("medico_solicitante") or {}
-        crm = medico.get("crm")
-        if not crm:
-            motivos.append("Registro CRM ausente ou ilegível")
-        elif not validar_formato_crm(crm):
-            motivos.append(f"Formato de CRM inconsistente ('{crm}')")
-
-        tipo_doc = str(dados.get("tipo_documento", "")).lower()
-        if "receit" in tipo_doc and len(dados.get("medicamentos") or []) == 0:
-            motivos.append("Receituário sem posologias/fármacos detectados")
-
-        if not motivos:
-            motivos.append("Inconsistência cadastral ou ambiguidade documental")
-
+        conflitos = state.get("conflitos_detectados")
+        if conflitos is None:
+            conflitos = avaliar_conflitos_clinicos(state, self.politica)
+        motivos = [item["mensagem"] for item in conflitos] or ["Inconsistência cadastral ou ambiguidade documental"]
         justificativa = "Documento retido para auditoria humana: " + "; ".join(motivos) + "."
 
         return {

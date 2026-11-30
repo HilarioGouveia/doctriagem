@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     STORAGE_MODE: Literal["memory", "emulator", "oci"] = "memory"
     OCI_SERVICE_ENDPOINT: str = "http://localhost:4599"
     MEDIFLOW_RESERVAS_DB: str = ""
+    DOCTRIAGEM_PERFIS_DB: str = ".doctriagem-perfis.sqlite3"
     DOCTRIAGEM_DATABASE_URL: SecretStr = SecretStr("")
     DOCTRIAGEM_CANAIS_ORIGEM: dict[str, str] = {
         "Pronto_Socorro": "Pronto-socorro",
@@ -36,6 +37,7 @@ class Settings(BaseSettings):
     DOCTRIAGEM_OLLAMA_URL: str = "http://127.0.0.1:11434"
     DOCTRIAGEM_OLLAMA_MODELO: str = Field(default="qwen2.5:1.5b", min_length=1)
     DOCTRIAGEM_OLLAMA_TIMEOUT: int = Field(default=150, ge=1, le=180)
+    DOCTRIAGEM_RAG_MODELO: str = "embeddinggemma"
     DOCTRIAGEM_OCR_ATIVO: bool = False
     DOCTRIAGEM_OCR_EXECUTAVEL: str = "tesseract"
     DOCTRIAGEM_OCR_IDIOMA: str = "por"

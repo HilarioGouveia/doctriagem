@@ -3,6 +3,9 @@ import streamlit as st
 
 
 DESTINOS = {
+    "Conferencia_Documental": "Conferência documental",
+    "Conferencia_Fiscal": "Conferência fiscal",
+    "Conferencia_Documental": "Conferência documental",
     "Conferencia_Fiscal": "Conferência fiscal",
     "Prontuario_Eletronico_Paciente": "Prontuário eletrônico",
     "Farmacia_Hospitalar": "Farmácia hospitalar",

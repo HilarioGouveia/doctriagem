@@ -9,7 +9,7 @@ import logging
 from typing import Optional
 import requests
 
-from domain.ports.notifier_port import NotifierPort
+from domain.ports.notifier_port import ContextoAlerta, NotifierPort
 
 logger = logging.getLogger("MediFlowNotifier")
 
@@ -25,7 +25,7 @@ class WebhookNotifierAdapter(NotifierPort):
         self.timeout = timeout_segundos
         self.webhook_token = webhook_token
 
-    def enviar_alerta_urgencia(self, canal: str, mensagem: str) -> bool:
+    def enviar_alerta_urgencia(self, canal: str, mensagem: str, *, contexto: ContextoAlerta | None = None) -> bool:
         """
         Dispara a notificação de urgência formatada para o webhook configurado.
         Gera log de auditoria obrigatório no contêiner.
@@ -43,7 +43,8 @@ class WebhookNotifierAdapter(NotifierPort):
             "canal": canal,
             "text": f"🚨 *[MediFlow Alerta]* ({canal})\n{mensagem}",
             "mensagem": mensagem,
-            "prioridade": "URGENTE"
+            "prioridade": "URGENTE",
+            **(contexto or {}),
         }
 
         try:

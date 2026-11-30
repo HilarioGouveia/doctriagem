@@ -10,11 +10,15 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from application.dtos.resultado_perfil import ResultadoPerfilDTO
+from functools import lru_cache
+from infrastructure.oci_client.catalogo_factory import get_catalogo_perfis
 from application.perfis_triagem import PERFIS_VERSIONADOS
+from application.use_cases.reenvio_fiscal import conferir_reenvio_fiscal
 from config.settings import settings
 from infrastructure.adapters.gemini_llm_adapter import GeminiLLMAdapter
 from infrastructure.adapters.ollama_llm_adapter import OllamaLLMAdapter
-from infrastructure.adapters.presentation_llm_adapter import FiscalSimuladoAdapter, PresentationLLMAdapter
+from infrastructure.adapters.presentation_llm_adapter import adaptadores_simulados
 from infrastructure.adapters.tesseract_ocr import TesseractOCR
 from infrastructure.oci_client.storage_factory import get_storage_adapter
 
@@ -38,6 +42,7 @@ def reservar(banco, classe_preferida, segundos=RESERVA_SEGUNDOS):
             """
             UPDATE doctriagem.execucoes
             SET estado = 'falhou', reserva_id = NULL, reserva_expira_em = NULL,
+                triagem_finalizada_em = clock_timestamp(),
                 erro = '{"codigo":"tentativas_esgotadas"}'::jsonb
             WHERE estado = 'processando'
               AND reserva_expira_em <= now() AND tentativas >= %s
@@ -56,6 +61,7 @@ def reservar(banco, classe_preferida, segundos=RESERVA_SEGUNDOS):
             )
             UPDATE doctriagem.execucoes e
             SET estado = 'processando', tentativas = e.tentativas + 1,
+                analise_iniciada_em = coalesce(e.analise_iniciada_em, clock_timestamp()),
                 reserva_id = %s, reserva_expira_em = now() + make_interval(secs => %s)
             FROM proxima, doctriagem.documentos d
             WHERE e.id = proxima.id AND d.id = e.documento_id
@@ -72,13 +78,14 @@ def finalizar(banco, tarefa, estado, resultado=None, erro=None):
         """
         UPDATE doctriagem.execucoes
         SET estado = %s, resultado = %s, erro = %s,
+            triagem_finalizada_em = CASE WHEN %s = 'pendente' THEN NULL ELSE clock_timestamp() END,
             reserva_id = NULL, reserva_expira_em = NULL,
             disponivel_em = now() + make_interval(secs => %s)
         WHERE id = %s AND reserva_id = %s AND reserva_expira_em > now()
         """,
         (
             estado, Jsonb(resultado) if resultado is not None else None,
-            Jsonb(erro) if erro is not None else None, espera, tarefa["id"], tarefa["reserva_id"],
+            Jsonb(erro) if erro is not None else None, estado, espera, tarefa["id"], tarefa["reserva_id"],
         ),
     ).rowcount == 1
 
@@ -121,7 +128,7 @@ def avaliar_documento(grafo, entrada, original, *, modelo_local, grafo_externo=N
     }, divergencia
 
 
-def processar_proxima(banco, storage, bucket, grafos, classe_preferida, *, modelo_local=None, grafos_externos=None):
+def processar_proxima(banco, storage, bucket, grafos, classe_preferida, *, modelo_local=None, grafos_externos=None, resolver_grafos=None):
     segundos = RESERVA_SEGUNDOS
     if modelo_local:
         segundos += settings.DOCTRIAGEM_OLLAMA_TIMEOUT
@@ -134,17 +141,19 @@ def processar_proxima(banco, storage, bucket, grafos, classe_preferida, *, model
         return False
 
     chave_perfil = (tarefa["perfil"], tarefa["versao_perfil"])
-    grafo = grafos.get(chave_perfil)
-    if grafo is None:
-        logger.warning("Perfil de triagem indisponível na execução %s.", tarefa["id"])
-        finalizar(banco, tarefa, "falhou", erro={
-            "codigo": "perfil_indisponivel",
-            "mensagem": "A versão do perfil desta execução não está disponível no worker.",
-        })
-        return True
-    grafo_externo = (grafos_externos or {}).get(chave_perfil)
-
     try:
+        grafo = grafos.get(chave_perfil)
+        grafo_externo = (grafos_externos or {}).get(chave_perfil)
+        if grafo is None and resolver_grafos is not None:
+            grafo, grafo_externo = resolver_grafos(*chave_perfil)
+        if grafo is None:
+            logger.warning("Perfil de triagem indisponível na execução %s.", tarefa["id"])
+            finalizar(banco, tarefa, "falhou", erro={
+                "codigo": "perfil_indisponivel",
+                "mensagem": "A versão do perfil desta execução não está disponível no worker.",
+            })
+            return True
+
         original = storage.obter_arquivo(bucket, tarefa["chave_original"])
         if not original:
             raise ValueError("Original indisponível.")
@@ -156,26 +165,23 @@ def processar_proxima(banco, storage, bucket, grafos, classe_preferida, *, model
         decisao, origem, revisao_adicional = avaliar_documento(
             grafo, entrada, original, modelo_local=modelo_local, grafo_externo=grafo_externo
         )
+        decisao = conferir_reenvio_fiscal(
+            storage, bucket, original, entrada["documento_id"], decisao, fluxo="assincrono",
+        )
     except Exception as exc:
         logger.warning("Falha na execução %s (%s).", tarefa["id"], type(exc).__name__)
         estado = "falhou" if tarefa["tentativas"] >= MAX_TENTATIVAS else "pendente"
         finalizar(banco, tarefa, estado, erro={"codigo": "processamento_indisponivel"})
         return True
 
-    revisao = bool(decisao.get("requer_auditoria_humana")) or revisao_adicional
+    perfil = ResultadoPerfilDTO.da_decisao(*chave_perfil, decisao, revisao_adicional=revisao_adicional)
     resultado = {
+        **perfil.model_dump(mode="json"),
         "modo": "deterministico" if entrada["tipo_arquivo"] == "XML" else ("ia" if modelo_local else "simulado"),
-        "perfil": tarefa["perfil"],
-        "versao_perfil": tarefa["versao_perfil"],
         "extracao": origem,
-        "campos_extraidos": decisao["dados_llm"],
-        "alta_prioridade": bool(decisao.get("achado_critico")),
-        "requer_revisao": revisao,
-        "rota_destino": decisao.get("destino_principal"),
-        "justificativa": decisao.get("justificativa_roteamento"),
     }
     finalizar(
-        banco, tarefa, "aguardando_revisao" if revisao else "concluida",
+        banco, tarefa, "aguardando_revisao" if perfil.requer_revisao else "concluida",
         resultado=resultado, erro=decisao.get("erro_extracao"),
     )
     return True
@@ -198,11 +204,11 @@ def main():
         ocr = TesseractOCR(
             settings.DOCTRIAGEM_OCR_EXECUTAVEL, settings.DOCTRIAGEM_OCR_IDIOMA, settings.DOCTRIAGEM_OCR_TIMEOUT,
         ) if settings.DOCTRIAGEM_OCR_ATIVO else None
-        grafos = {
-            chave: perfil.criar_grafo(OllamaLLMAdapter(
+        adaptadores = {
+            chave: OllamaLLMAdapter(
                 settings.DOCTRIAGEM_OLLAMA_URL, modelo_local, settings.DOCTRIAGEM_OLLAMA_TIMEOUT,
-                ocr=ocr, esquema=perfil.esquema_ollama, instrucao=perfil.instrucao_ollama,
-            )) for chave, perfil in PERFIS_VERSIONADOS.items()
+                ocr=ocr, esquema=perfil.esquema_extracao, instrucao=perfil.instrucao_extracao,
+            ) for chave, perfil in PERFIS_VERSIONADOS.items()
         }
         if settings.DOCTRIAGEM_ESCALONAR_GEMINI:
             if not settings.GEMINI_API_KEY:
@@ -212,14 +218,25 @@ def main():
                 timeout_ms=settings.GEMINI_TIMEOUT_MS, max_attempts=1,
             )
     else:
-        simuladores = {"clinico": PresentationLLMAdapter(), "fiscal": FiscalSimuladoAdapter()}
-        grafos = {
-            chave: perfil.criar_grafo(simuladores[perfil.id]) for chave, perfil in PERFIS_VERSIONADOS.items()
-        }
+        simulados = adaptadores_simulados()
+        adaptadores = {chave: simulados[perfil.id] for chave, perfil in PERFIS_VERSIONADOS.items()}
+    grafos = {
+        chave: perfil.criar_grafo(adaptadores[(perfil.id, perfil.versao_base)]) for chave, perfil in PERFIS_VERSIONADOS.items()
+    }
     grafos_externos = {
         chave: perfil.criar_grafo(adaptador_externo) for chave, perfil in PERFIS_VERSIONADOS.items()
         if perfil.id == "clinico"
     } if adaptador_externo else None
+    catalogo = get_catalogo_perfis()
+
+    @lru_cache(maxsize=64)
+    def resolver_grafos(perfil_id, versao):
+        perfil = catalogo.obter(perfil_id, versao)
+        if perfil is None:
+            return None, None
+        externo = perfil.criar_grafo(adaptador_externo) if adaptador_externo and perfil.id == "clinico" else None
+        return perfil.criar_grafo(adaptadores[(perfil.id, perfil.versao_base)]), externo
+
     prioridades = cycle(("interativa", "interativa", "interativa", "lote"))
 
     while not parar.is_set():
@@ -228,7 +245,7 @@ def main():
                 while not parar.is_set():
                     if not processar_proxima(
                         banco, storage, settings.OCI_BUCKET_NAME, grafos, next(prioridades),
-                        modelo_local=modelo_local, grafos_externos=grafos_externos,
+                        modelo_local=modelo_local, grafos_externos=grafos_externos, resolver_grafos=resolver_grafos,
                     ):
                         parar.wait(1)
         except psycopg.OperationalError:

@@ -1,5 +1,5 @@
 """
-Ponto de entrada da API REST MediFlow.
+Ponto de entrada da API REST DocTriagem.
 Registra os roteadores modulares e inicializa a aplicação FastAPI.
 """
 
@@ -11,7 +11,7 @@ from presentation.api.routers.painel_router import router as painel_router
 from presentation.api.auth import proteger_api
 
 app = FastAPI(
-    title="MediFlow API",
+    title="DocTriagem API",
     description="Agente autônomo para triagem, extração multimodal e roteamento clínico.",
     version="1.0.0"
 )

@@ -24,7 +24,11 @@ services:
     command: ["sh", "-c", "python -m infrastructure.oci_client.wait_storage && exec uvicorn presentation.api.main:app --host 0.0.0.0 --port 8000"]
 
   doctriagem-worker:
-    environment: *oci-local
+    environment:
+      <<: *oci-local
+      MEDIFLOW_RESERVAS_DB: /var/lib/doctriagem/reservas.sqlite3
+    volumes:
+      - oci-local-reservas:/var/lib/doctriagem
     depends_on:
       - oci-emulator
     command: ["sh", "-c", "python -m infrastructure.oci_client.wait_storage && exec python -m scripts.worker_triagem"]

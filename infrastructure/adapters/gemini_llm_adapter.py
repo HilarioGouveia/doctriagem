@@ -30,11 +30,14 @@ class GeminiLLMAdapter(LLMPort):
     """
 
     def __init__(self, api_key: str, model_name: str = "gemini-3.5-flash",
-                 timeout_ms: int = 20000, max_attempts: int = 3):
+                 timeout_ms: int = 20000, max_attempts: int = 3, *, esquema: type[BaseModel] | None = None,
+                 instrucao: str | None = None):
         # Uma única política de repetição: o SDK não multiplica as tentativas.
         self.client = genai.Client(api_key=api_key, http_options=types.HttpOptions(
             timeout=timeout_ms, retry_options=types.HttpRetryOptions(attempts=1),
         ))
+        self.esquema = esquema or ExtracaoClinicaLLMSchema
+        self.instrucao = instrucao
         self.model_name = model_name
         self.max_attempts = max(1, min(max_attempts, 3))
 
@@ -86,13 +89,17 @@ class GeminiLLMAdapter(LLMPort):
                     )
                 )
                 partes.append(
+                    "Analisa o documento anexo conforme o esquema do perfil." if self.instrucao else
                     "Analisa minuciosamente o documento médico anexo e extrai rigorosamente todas as entidades clínicas."
                 )
                 return partes
 
         # Fallback para processamento textual direto
         texto_limpo = conteudo if isinstance(conteudo, str) else str(conteudo)
-        partes.append(f"Analisa o seguinte registro clínico e extrai as entidades estruturadas:\n\n{texto_limpo}")
+        if self.instrucao:
+            partes.append(f"Analisa o seguinte documento conforme o esquema do perfil:\n\n{texto_limpo}")
+        else:
+            partes.append(f"Analisa o seguinte registro clínico e extrai as entidades estruturadas:\n\n{texto_limpo}")
         return partes
 
     def processar_documento(self, conteudo: Any, tipo_arquivo: str) -> Dict[str, Any]:
@@ -102,9 +109,9 @@ class GeminiLLMAdapter(LLMPort):
         partes = self._preparar_partes_multimodais(conteudo, tipo_arquivo)
 
         config = types.GenerateContentConfig(
-            system_instruction=self._obter_system_instruction(),
+            system_instruction=self.instrucao or self._obter_system_instruction(),
             response_mime_type="application/json",
-            response_schema=ExtracaoClinicaLLMSchema,
+            response_schema=self.esquema,
         )
 
         for tentativa in range(self.max_attempts):
@@ -117,7 +124,7 @@ class GeminiLLMAdapter(LLMPort):
                     parsed = parsed.model_dump()
                 if parsed is None:
                     raise ValueError("Resposta estruturada ausente.")
-                return ExtracaoClinicaLLMSchema.model_validate(parsed, strict=True).model_dump()
+                return self.esquema.model_validate(parsed, strict=True).model_dump()
             except Exception as exc:
                 codigo_http = getattr(exc, "code", None)
                 temporaria = codigo_http in (408, 429, 500, 502, 503, 504) or isinstance(

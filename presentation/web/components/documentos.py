@@ -1,5 +1,7 @@
 """Apresentação dos estados reais dos documentos armazenados."""
 from hashlib import sha256
+
+from application.perfis_triagem import CLINICO_V1, PERFIS_PUBLICADOS
 from presentation.web.components.layout import nome_destino
 
 ESTADOS_INGESTAO = {
@@ -31,13 +33,27 @@ def estado_documento(doc):
     return {"processado": "Processado", "erro": "Erro", "em_analise": "Em análise"}.get(doc.get("status"), "Não informado")
 
 
+def nome_perfil(doc):
+    perfil_id = (doc.get("resultado_perfil") or {}).get("perfil", doc.get("perfil", CLINICO_V1.id))
+    perfil = PERFIS_PUBLICADOS.get(perfil_id)
+    return perfil.nome if perfil else perfil_id
+
+
+def referencia_documento(doc):
+    perfil = doc.get("resultado_perfil") or {}
+    campos = perfil.get("campos_extraidos") or {}
+    paciente = ((doc.get("dados_extraidos") or {}).get("paciente") or {}).get("nome")
+    return paciente or campos.get("numero_nota") or campos.get("titulo") or ""
+
+
 def linhas_documentos(documentos):
     return [{
         "Documento": d.get("documento_id", "Não informado"),
         "Execução": d.get("execucao_id") or "Legado",
         "Origem": d.get("canal_origem") or "Não registrada",
         "Data": d.get("criado_em") or "Não registrada",
-        "Paciente": (d.get("dados_extraidos", {}).get("paciente") or {}).get("nome") or "Não identificado",
+        "Perfil": nome_perfil(d),
+        "Referência": referencia_documento(d) or "Não identificada",
         "Tipo": d.get("classificacao", {}).get("tipo_documento") or "Não identificado",
         "Prioridade": "Não avaliada" if d.get("erro_extracao") else d.get("classificacao", {}).get("nivel_prioridade", "Não informada"),
         "Estado": estado_documento(d),

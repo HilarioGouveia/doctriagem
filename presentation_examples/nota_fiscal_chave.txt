@@ -1,0 +1,4 @@
+Representação textual fictícia da NF-e, sem validade fiscal.
+Nota fiscal 003. CNPJ do emitente: 00.000.001/0001-36.
+Chave de acesso: 3526 1100 0000 0100 0136 5500 1000 0000 0311 2345 6782
+Item: material de teste, R$ 125,00. Total informado da nota: R$ 125,00.

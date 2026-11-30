@@ -14,7 +14,7 @@ from typing import Optional, Dict, Any
 
 from domain.ports.llm_port import LLMPort
 from domain.ports.storage_port import StoragePort
-from domain.ports.notifier_port import NotifierPort
+from domain.ports.notifier_port import ContextoAlerta, NotifierPort
 from application.dtos.input_request import TriagemRequestDTO
 from application.dtos.output_response import (
     TriagemResponseDTO,
@@ -28,8 +28,11 @@ from application.dtos.output_response import (
     NotificacaoGeradaDTO,
     ArmazenamentoOciDTO,
 )
-from application.workflows.graph import criar_grafo_triagem
+from application.dtos.resultado_perfil import ResultadoPerfilDTO
+from application.catalogo_perfis import CatalogoPerfis
+from application.perfis_triagem import CLINICO_V1, PERFIS_PUBLICADOS, PERFIS_VERSIONADOS
 from application.use_cases.acompanhar_fluxo import chave_fluxo, novo_registro, registrar_etapa
+from application.use_cases.reenvio_fiscal import conferir_reenvio_fiscal
 from application.use_cases.identidade_documento import chave_cadastro, reservar_cadastro, caminho_execucao
 
 logger = logging.getLogger("MediFlowUseCase")
@@ -47,18 +50,25 @@ class ProcessarTriagemUseCase:
         storage: StoragePort,
         notifier: NotifierPort,
         bucket_name: str,
+        grafos_perfil=None,
+        catalogo: CatalogoPerfis | None = None,
+        criar_grafo_publicado=None,
     ):
-        self.grafo = criar_grafo_triagem(llm)
+        self.grafo = CLINICO_V1.criar_grafo(llm)
+        self.catalogo = catalogo
+        self.criar_grafo_publicado = criar_grafo_publicado
+        self.grafos_perfil = grafos_perfil or {}
         self.storage = storage
         self.notifier = notifier
         self.bucket_name = bucket_name
 
-    def _salvar_documento_original(self, request: TriagemRequestDTO, registro: dict) -> Optional[str]:
+    def _salvar_documento_original(self, request: TriagemRequestDTO, registro: dict) -> bytes | None:
         """Salva o arquivo original no prefixo 'recebidos/' da OCI."""
         extensao, content_type = {
             "PDF": ("pdf", "application/pdf"),
             "IMAGEM": ("jpg", "image/jpeg"),
             "JSON": ("json", "application/json"),
+            "XML": ("xml", "application/xml"),
             "TEXTO": ("txt", "text/plain; charset=utf-8"),
         }[request.tipo_arquivo.value]
         caminho_bruto = f"recebidos/{caminho_execucao(request.documento_id, registro['execucao_id'])}.{extensao}"
@@ -83,7 +93,7 @@ class ProcessarTriagemUseCase:
                 data=dados_bytes,
                 content_type=content_type,
             )
-            return caminho_bruto if confirmacao else None
+            return dados_bytes if confirmacao else None
         except Exception as exc:
             logger.warning(
                 "Falha ao persistir documento original %s em OCI Object Storage: %s",
@@ -92,33 +102,52 @@ class ProcessarTriagemUseCase:
             )
             return None
 
-    def _notificar(self, alerta: Dict[str, str]) -> NotificacaoGeradaDTO:
+    def _notificar(self, alerta: Dict[str, str], contexto: ContextoAlerta) -> NotificacaoGeradaDTO:
         """Envia uma notificação; a falha é registrada sem interromper a triagem."""
         canal = alerta.get("canal", "Alerta_Plantao_Medico")
         mensagem = alerta.get("mensagem", "")
         try:
-            self.notifier.enviar_alerta_urgencia(canal=canal, mensagem=mensagem)
+            self.notifier.enviar_alerta_urgencia(canal=canal, mensagem=mensagem, contexto=contexto)
         except Exception as exc:
             logger.warning("Falha ao enviar notificação para %s: %s", canal, exc)
         return NotificacaoGeradaDTO(canal=canal, mensagem=mensagem)
 
-    def executar(self, request: TriagemRequestDTO, *, reprocessamento_de=None, execucao_anterior_id=None) -> TriagemResponseDTO:
+    def executar(self, request: TriagemRequestDTO, *, reprocessamento_de=None, execucao_anterior_id=None, versao_perfil=None) -> TriagemResponseDTO:
+        if self.catalogo is None:
+            perfil = (PERFIS_PUBLICADOS.get(request.perfil_dominio) if versao_perfil is None
+                      else PERFIS_VERSIONADOS.get((request.perfil_dominio, versao_perfil)))
+        elif versao_perfil is None:
+            perfil = self.catalogo.obter_ativo(request.perfil_dominio)
+        else:
+            perfil = self.catalogo.obter(request.perfil_dominio, versao_perfil)
+        if perfil is None:
+            raise ValueError("Perfil ou versão de triagem indisponível.")
+        grafo = self.grafo if perfil == CLINICO_V1 else self.grafos_perfil.get((perfil.id, perfil.versao))
+        if grafo is None and self.criar_grafo_publicado is not None:
+            grafo = self.criar_grafo_publicado(perfil)
+        if grafo is None:
+            raise ValueError("Perfil de triagem indisponível neste serviço.")
+        if request.tipo_arquivo.value == "XML" and perfil.id != "fiscal":
+            raise ValueError("XML de NF-e está disponível no perfil Nota fiscal.")
         conteudo = request.conteudo_para_extracao()
-        registro = novo_registro(request.documento_id)
+        identificador = request.acompanhamento_id.hex if request.acompanhamento_id and reprocessamento_de is None else None
+        registro = novo_registro(request.documento_id, identificador)
         if reprocessamento_de is None:
             reservar_cadastro(self.storage, self.bucket_name, registro)
         else:
             registro["reprocessamento_de"] = reprocessamento_de
             registro["execucao_anterior_id"] = execucao_anterior_id
+        registro.update(perfil=perfil.id, versao_perfil=perfil.versao)
         registro["canal_origem"] = request.canal_origem
         registro["tipo_arquivo"] = request.tipo_arquivo.value
         original_confirmado = False
         try:
             registrar_etapa(self.storage, self.bucket_name, registro, "recebidos")
-            if not self._salvar_documento_original(request, registro):
+            original = self._salvar_documento_original(request, registro)
+            if not original:
                 raise RuntimeError("Não foi possível preservar o documento original. A triagem não foi iniciada.")
             original_confirmado = True
-            return self._executar(request, registro, conteudo)
+            return self._executar(request, registro, conteudo, grafo, original)
         except Exception:
             try:
                 self._tratar_interrupcao(registro, reprocessamento_de is None and not original_confirmado)
@@ -144,7 +173,7 @@ class ProcessarTriagemUseCase:
         registrar_etapa(self.storage, self.bucket_name, registro, "falha",
                        mensagem="Processamento interrompido. Confira o documento antes de reenviar.")
 
-    def _executar(self, request: TriagemRequestDTO, registro, conteudo) -> TriagemResponseDTO:
+    def _executar(self, request: TriagemRequestDTO, registro, conteudo, grafo, original: bytes) -> TriagemResponseDTO:
         """Executa o grafo e persiste o resultado da triagem."""
         caminho_doc_original = registro["caminho_documento_bruto"]
         registrar_etapa(self.storage, self.bucket_name, registro, "em_analise")
@@ -160,7 +189,7 @@ class ProcessarTriagemUseCase:
 
         # 3. Execução do grafo condicional de agentes
         try:
-            resultado = self.grafo.invoke(estado_inicial)
+            resultado = grafo.invoke(estado_inicial)
         except Exception as exc:
             logger.error(
                 "Falha ao executar o grafo de decisão para %s: %s",
@@ -171,24 +200,35 @@ class ProcessarTriagemUseCase:
                 f"Erro na execução da triagem pelo grafo de agentes: {str(exc)}"
             ) from exc
 
-        dados_llm = resultado.get("dados_llm") or {}
+        resultado = conferir_reenvio_fiscal(
+            self.storage, self.bucket_name, original, request.documento_id, resultado, fluxo="sincrono",
+        )
+        perfil = ResultadoPerfilDTO.da_decisao(registro["perfil"], registro["versao_perfil"], resultado)
+        dados_llm = perfil.campos_extraidos
+        clinico = perfil.perfil == "clinico"
 
         # 4. Disparo de alertas: principal primeiro, depois os complementares.
+        contexto: ContextoAlerta = {
+            "documento_id": request.documento_id,
+            "perfil_dominio": perfil.perfil,
+            "prioridade_documento": perfil.prioridade,
+            "resumo": "Documento com prioridade alta." if perfil.alta_prioridade else "Documento aguardando revisão.",
+        }
         notificacao_dto: Optional[NotificacaoGeradaDTO] = None
         if resultado.get("notificacao_gerada"):
-            notificacao_dto = self._notificar(resultado["notificacao_gerada"])
-        adicionais_dto = [self._notificar(n) for n in resultado.get("notificacoes_adicionais") or []]
+            notificacao_dto = self._notificar(resultado["notificacao_gerada"], contexto)
+        adicionais_dto = [self._notificar(n, contexto) for n in resultado.get("notificacoes_adicionais") or []]
 
         # 5. Mapeamento das estruturas clínicas
-        prioridade_str = dados_llm.get("nivel_prioridade", "Rotina")
+        prioridade_str = perfil.prioridade or "Rotina"
         try:
             prioridade_enum = NivelPrioridadeEnum(prioridade_str)
         except ValueError:
             prioridade_enum = NivelPrioridadeEnum.ROTINA
 
         classificacao = ClassificacaoDTO(
-            tipo_documento=dados_llm.get("tipo_documento", "Documento Clínico Não Identificado"),
-            especialidade=dados_llm.get("especialidade", "Clínica Geral"),
+            tipo_documento=dados_llm.get("tipo_documento", "Documento Clínico Não Identificado" if clinico else "Documento não identificado"),
+            especialidade=dados_llm.get("especialidade", "Clínica Geral") if clinico else "",
             nivel_prioridade=prioridade_enum,
             score_confianca_classificacao=float(dados_llm.get("score_confianca", 0.0)),
         )
@@ -209,7 +249,7 @@ class ProcessarTriagemUseCase:
             diagnostico_principal=dados_llm.get("diagnostico_principal"),
             cid_sugerido=dados_llm.get("cid_sugerido"),
             medicamentos=dados_llm.get("medicamentos", []),
-        )
+        ) if clinico else None
 
         decisao = DecisaoRoteamentoDTO(
             destino_principal=resultado.get("destino_principal", "Fila_Revisao_Humana"),
@@ -222,7 +262,10 @@ class ProcessarTriagemUseCase:
             notificacoes_adicionais=adicionais_dto,
         )
 
-        pasta = resultado.get("pasta_oci_sugerida", "auditoria_humana")
+        pasta = resultado.get("pasta_oci_sugerida") or (
+            "auditoria_humana" if perfil.requer_revisao else
+            "processados/prioritarios" if perfil.alta_prioridade else "processados/rotina"
+        )
         caminho_decisao_oci = f"{pasta}/{caminho_execucao(request.documento_id, registro['execucao_id'])}.json"
 
         # 6. Instanciação do DTO de resposta já assumindo 'sucesso' para a persistência
@@ -238,6 +281,7 @@ class ProcessarTriagemUseCase:
             erro_extracao=resultado.get("erro_extracao"),
             classificacao=classificacao,
             dados_extraidos=dados_extraidos,
+            resultado_perfil=perfil,
             decisao_roteamento=decisao,
             armazenamento_oci=ArmazenamentoOciDTO(
                 bucket=self.bucket_name,

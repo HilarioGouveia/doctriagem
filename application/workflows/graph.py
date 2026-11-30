@@ -6,6 +6,7 @@ de confiabilidade, presença de paciente, CRM válido e ausência de conflitos c
 
 from langgraph.graph import StateGraph, END
 from domain.ports.llm_port import LLMPort
+from application.workflows.politica import POLITICA_CLINICA_V1, PoliticaTriagem
 from application.workflows.state import WorkflowTriagemState
 from application.workflows.nodes import TriagemNodes
 from application.workflows.rules import requer_auditoria
@@ -21,9 +22,9 @@ def avaliar_caminho_decisao(state: WorkflowTriagemState) -> str:
     return "rota_padrao"
 
 
-def criar_grafo_triagem(llm_adapter: LLMPort):
+def criar_grafo_triagem(llm_adapter: LLMPort, politica: PoliticaTriagem = POLITICA_CLINICA_V1):
     """Constrói e compila o grafo de decisão condicional do MediFlow."""
-    nodes = TriagemNodes(llm_adapter)
+    nodes = TriagemNodes(llm_adapter, politica)
     workflow = StateGraph(WorkflowTriagemState)
 
     # Definição dos nós

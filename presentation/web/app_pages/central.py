@@ -1,6 +1,7 @@
 """Visão operacional baseada exclusivamente nos registros persistidos."""
 import requests
 import streamlit as st
+from application.use_cases.identidade_documento import tem_alta_prioridade
 from presentation.web.api_client import consultar
 from presentation.web.components.documentos import linhas_documentos
 from presentation.web.components.layout import cabecalho
@@ -27,11 +28,11 @@ if triagem.open:
             st.stop()
 
         revisoes = sum(bool(d.get("decisao_roteamento", {}).get("requer_auditoria_humana")) for d in documentos)
-        urgentes = sum(not d.get("erro_extracao") and d.get("classificacao", {}).get("nivel_prioridade") == "Urgente" for d in documentos)
+        prioritarios = sum(tem_alta_prioridade(doc) for doc in documentos)
         falhas = sum(bool(d.get("erro_extracao")) for d in documentos)
-        for coluna, (rotulo, valor) in zip(st.columns(4), [("Documentos armazenados", len(documentos)), ("Aguardando revisão", revisoes), ("Classificados urgentes", urgentes), ("Falhas de extração", falhas)]):
+        for coluna, (rotulo, valor) in zip(st.columns(4), [("Documentos armazenados", len(documentos)), ("Aguardando revisão", revisoes), ("Alta prioridade", prioritarios), ("Falhas de extração", falhas)]):
             coluna.metric(rotulo, valor, border=True, height="stretch")
-        st.caption("Contagens do estado atual dos registros. Urgências podem também exigir revisão; não indicam atendimento pendente.")
+        st.caption("Documentos de alta prioridade também podem exigir revisão humana.")
 
         if not documentos:
             with st.container(border=True):
@@ -41,9 +42,9 @@ if triagem.open:
         else:
             with st.container(border=True):
                 st.subheader("Documentos", icon=":material/description:")
-                busca = st.text_input("Buscar documento ou paciente", placeholder="Digite o ID ou nome do paciente")
+                busca = st.text_input("Buscar por ID ou referência", placeholder="Digite o ID, nome ou título")
                 linhas = linhas_documentos(documentos)
-                linhas = [linha for linha in linhas if busca.casefold() in (linha["Documento"] + " " + linha["Paciente"]).casefold()]
+                linhas = [linha for linha in linhas if busca.casefold() in (linha["Documento"] + " " + linha["Referência"]).casefold()]
                 if linhas:
                     st.dataframe(linhas, hide_index=True, alt="Documentos armazenados com prioridade, estado e destino")
                 else:
@@ -54,5 +55,5 @@ if triagem.open:
                 st.page_link("app_pages/auditoria.py", label="Abrir revisão humana", icon=":material/arrow_forward:")
 
         with st.expander("Como funciona o fluxo", icon=":material/route:"):
-            st.write("Recebimento → Extração e validação → Encaminhamento → Revisão humana, quando necessária.")
+            st.write("Ingestão → Extração → Classificação → Validação → Roteamento → Armazenamento. A validação pode solicitar revisão humana.")
             st.caption("O resultado apresenta a justificativa do encaminhamento. A confirmação de armazenamento e os alertas são informados separadamente.")

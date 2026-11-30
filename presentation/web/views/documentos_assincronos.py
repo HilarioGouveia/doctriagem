@@ -2,6 +2,8 @@
 import requests
 import streamlit as st
 
+from presentation.web.components.documentos import nome_perfil
+
 from presentation.web import api_client
 from presentation.web.components.documentos import ESTADOS_INGESTAO
 from presentation.web.components.layout import estado_vazio
@@ -52,7 +54,7 @@ def renderizar_documentos_assincronos():
         {
             "Arquivo": doc["nome_arquivo"],
             "Paciente / nº da nota": doc["paciente"] or doc.get("numero_nota") or "Não identificado",
-            "Perfil": "Nota fiscal" if doc.get("perfil") == "fiscal" else "Clínico",
+            "Perfil": nome_perfil(doc),
             "Tipo": doc["tipo_documento"] or "Não identificado",
             "Estado": ESTADOS_INGESTAO[doc["estado"]],
             "Origem": "Lote" if doc["lote_id"] else "Individual",
